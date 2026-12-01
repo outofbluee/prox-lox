@@ -1,0 +1,85 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Prox-Lox | Painel de Controle</title>
+
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/@tabler/core@latest/dist/css/tabler.min.css"
+  >
+  <link rel="stylesheet" href="css/custom.css">
+</head>
+
+<body>
+  <div class="page">
+
+    <header class="navbar navbar-expand-md d-print-none">
+      <div class="container-xl">
+        <h1 class="navbar-brand mb-0">Prox-Lox</h1>
+
+        <div class="navbar-nav flex-row">
+          <span class="badge bg-green-lt">Sistema local</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="page-wrapper">
+      <div class="page-body">
+        <div class="container-xl">
+          <div class="row g-3">
+
+            <!-- Menu lateral -->
+            <aside class="col-12 col-md-3 col-lg-2">
+              <div class="card sidebar-card">
+                <div class="card-body">
+                  <h3 class="subheader mb-3">Menu principal</h3>
+
+                  <nav class="nav nav-pills flex-column" id="main-nav">
+                    <a class="nav-link active" href="#" data-page="dashboard">
+                      Dashboard
+                    </a>
+
+                    <a class="nav-link" href="#" data-page="users">
+                      Usuários e chaves
+                    </a>
+
+                    <a class="nav-link" href="#" data-page="groups">
+                      Grupos e permissões
+                    </a>
+
+                    <a class="nav-link" href="#" data-page="history">
+                      Histórico de acessos
+                    </a>
+                  </nav>
+                </div>
+              </div>
+            </aside>
+
+            <!-- Conteúdo dinâmico -->
+            <main class="col-12 col-md-9 col-lg-10">
+              <div id="page-content">
+                <!-- O JavaScript renderiza a tela aqui -->
+              </div>
+            </main>
+
+          </div>
+        </div>
+      </div>
+
+      <footer class="footer footer-transparent d-print-none">
+        <div class="container-xl">
+          <div class="text-center text-secondary">
+            Prox-Lox — Sistema de controle de acesso
+          </div>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tabler/core@latest/dist/js/tabler.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+
+body {
+  min-height: 100vh;
+}
+
+.sidebar-card {
+  position: sticky;
+  top: 1rem;
+}
+
+#main-nav .nav-link {
+  margin-bottom: 0.25rem;
+}
+
+#main-nav .nav-link.active {
+  font-weight: 600;
+}
+
+.page-heading {
+  margin-bottom: 1.5rem;
+}
+
+.card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+@media (max-width: 767px) {
+  .sidebar-card {
+    position: static;
+  }
+}
