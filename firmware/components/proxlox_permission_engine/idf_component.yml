@@ -1,0 +1,5 @@
+dependencies:
+  espressif/arduino-esp32:
+    version: "==3.3.6"
+  bblanchon/arduinojson:
+    version: "==7.2.0"

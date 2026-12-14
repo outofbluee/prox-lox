@@ -14,5 +14,5 @@ idf_component_register(
         "src/users/user_data_provider.c"
     INCLUDE_DIRS "include"
     REQUIRES esp_common
-    PRIV_REQUIRES esp_http_server log
+    PRIV_REQUIRES esp_http_server log proxlox_permission_engine
 )
