@@ -1,0 +1,15 @@
+{
+  "s_web_connection": true,
+  "network-ssid": "ProxLox-Lab",
+  "network-password": "changeme",
+  "use_static_ip": true,
+  "static_ip": "192.168.1.120",
+  "gateway": "192.168.1.1",
+  "subnet": "255.255.255.0",
+  "dns1": "1.1.1.1",
+  "ntp_server": "pool.ntp.br",
+  "ntp_sync_interval_min": 30,
+  "timezone": "America/Sao_Paulo",
+  "current-mode": "lock mode",
+  "setup_completed": true
+}

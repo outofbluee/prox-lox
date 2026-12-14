@@ -1,0 +1,57 @@
+{
+  "users": [
+    {
+      "u-UUID": "u-root-001",
+      "u-name": "root.admin",
+      "suspended": false,
+      "groups": [
+        {
+          "g-UUID": "g-admin-000",
+          "role": "root",
+          "chrono_pie": "default",
+          "permission_overrides": {
+            "grant": [],
+            "deny": []
+          }
+        }
+      ]
+    },
+    {
+      "u-UUID": "u-jao-002",
+      "u-name": "jao.silva",
+      "suspended": false,
+      "groups": [
+        {
+          "g-UUID": "g-lab-002",
+          "role": "member",
+          "chrono_pie": "default",
+          "permission_overrides": {
+            "grant": ["door.lock"],
+            "deny": []
+          }
+        },
+        {
+          "g-UUID": "g-gaming-005",
+          "role": "manager",
+          "chrono_pie": {
+            "id": "chrono-jao-gaming-override",
+            "timezone": "America/Sao_Paulo",
+            "periods": [
+              {
+                "id": "gaming-night-shift",
+                "days": ["mon", "tue", "wed", "thu", "fri"],
+                "start": "18:00",
+                "end": "21:00",
+                "permissions": ["door.open", "door.lock", "logs.view"]
+              }
+            ]
+          },
+          "permission_overrides": {
+            "grant": [],
+            "deny": ["logs.view"]
+          }
+        }
+      ]
+    }
+  ]
+}

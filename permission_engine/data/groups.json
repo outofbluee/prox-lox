@@ -1,0 +1,117 @@
+{
+  "groups": [
+    {
+      "g-UUID": "g-admin-000",
+      "g-name": "Administrador",
+      "rank": 0,
+      "chrono_pie": "default",
+      "roles": {
+        "root": {
+          "rank": 0,
+          "chrono_pie": "default",
+          "permissions": ["*"]
+        }
+      }
+    },
+    {
+      "g-UUID": "g-lab-002",
+      "g-name": "Laboratory",
+      "rank": 2,
+      "chrono_pie": {
+        "id": "chrono-lab-default",
+        "timezone": "America/Sao_Paulo",
+        "periods": [
+          {
+            "id": "lab-weekday",
+            "days": ["mon", "tue", "wed", "thu", "fri"],
+            "start": "08:00",
+            "end": "18:00",
+            "permissions": ["door.open"]
+          },
+          {
+            "id": "lab-midday-lock",
+            "days": ["mon", "tue", "wed", "thu", "fri"],
+            "start": "12:00",
+            "end": "14:00",
+            "permissions": ["door.lock"]
+          },
+          {
+            "id": "lab-sat-maint",
+            "days": ["sat"],
+            "start": "09:00",
+            "end": "12:00",
+            "permissions": ["door.open", "system.configure"]
+          }
+        ]
+      },
+      "roles": {
+        "manager": {
+          "rank": 0,
+          "chrono_pie": {
+            "id": "chrono-lab-manager",
+            "timezone": "America/Sao_Paulo",
+            "periods": [
+              {
+                "id": "lab-mgr-extended",
+                "days": ["mon", "tue", "wed", "thu", "fri"],
+                "start": "07:00",
+                "end": "22:00",
+                "permissions": ["door.open", "door.lock", "system.configure", "logs.view"]
+              }
+            ]
+          },
+          "permissions": [
+            "door.open",
+            "door.lock",
+            "users.create",
+            "credentials.create",
+            "system.configure",
+            "logs.view"
+          ]
+        },
+        "member": {
+          "rank": 2,
+          "chrono_pie": "default",
+          "permissions": ["door.open"]
+        }
+      }
+    },
+    {
+      "g-UUID": "g-gaming-005",
+      "g-name": "Gaming",
+      "rank": 5,
+      "chrono_pie": {
+        "id": "chrono-gaming-default",
+        "timezone": "America/Sao_Paulo",
+        "periods": [
+          {
+            "id": "gaming-weekday",
+            "days": ["mon", "tue", "wed", "thu", "fri"],
+            "start": "09:00",
+            "end": "14:00",
+            "permissions": ["door.open"]
+          },
+          {
+            "id": "gaming-weekend",
+            "days": ["sat", "sun"],
+            "start": "10:00",
+            "end": "18:00",
+            "permissions": ["door.open", "door.lock"]
+          }
+        ]
+      },
+      "roles": {
+        "manager": {
+          "rank": 0,
+          "chrono_pie": "default",
+          "permissions": ["door.open", "door.lock", "logs.view"]
+        },
+        "member": {
+          "rank": 2,
+          "chrono_pie": "default",
+          "permissions": ["door.open"]
+        }
+      }
+    }
+  ]
+}
