@@ -1,0 +1,30 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "proxlox-esp32c3",
+      "displayName": "Prox-Lox ESP32-C3",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/esp32c3",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32c3",
+        "SDKCONFIG": "${sourceDir}/sdkconfig.esp32c3"
+      }
+    },
+    {
+      "name": "proxlox-esp32",
+      "displayName": "Prox-Lox ESP32-WROOM-32",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/esp32",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32",
+        "SDKCONFIG": "${sourceDir}/sdkconfig.esp32"
+      }
+    }
+  ]
+}

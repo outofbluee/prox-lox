@@ -106,6 +106,31 @@ static void test_bootstrap_once_and_persist() {
     TEST_ASSERT_TRUE(reloaded.hasPermissionInGroup("u-root-001", "g-admin-000", PERM_ALL));
 }
 
+static void test_bootstrap_explicit_flush_reloads_as_loaded() {
+    InMemoryStorageBackend backend;
+    PermissionEngine engine(backend);
+    TEST_ASSERT_TRUE(engine.beginStorage(10));
+    TEST_ASSERT_TRUE(engine.storageInitializationState() ==
+                     StorageInitializationState::FirstBoot);
+
+    TEST_ASSERT_TRUE(engine.bootstrapInitialSetup(
+        "u-littlefs-demo", "LittleFS Demo Admin", SystemPreferences{}, 20, 0));
+    TEST_ASSERT_TRUE(engine.flushStorage(21));
+    TEST_ASSERT_TRUE(backend.exists(kPreferencesPath));
+    TEST_ASSERT_TRUE(backend.exists(kGroupsPath));
+    TEST_ASSERT_TRUE(backend.exists(kUsersPath));
+
+    PermissionEngine reloaded(backend);
+    TEST_ASSERT_TRUE(reloaded.beginStorage(30));
+    TEST_ASSERT_TRUE(reloaded.storageInitializationState() ==
+                     StorageInitializationState::Loaded);
+    TEST_ASSERT_TRUE(reloaded.isSetupCompleted());
+    TEST_ASSERT_EQUAL_UINT32(1, reloaded.groupCount());
+    TEST_ASSERT_EQUAL_UINT32(1, reloaded.userCount());
+    TEST_ASSERT_TRUE(reloaded.hasPermissionInGroup(
+        "u-littlefs-demo", "g-admin-000", PERM_ALL));
+}
+
 static void test_gatekeeper_hierarchy_and_non_escalation() {
     InMemoryStorageBackend backend;
     PermissionEngine engine(backend);
@@ -239,6 +264,7 @@ static void test_gatekeeper_preferences_redaction_and_logs() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_bootstrap_once_and_persist);
+    RUN_TEST(test_bootstrap_explicit_flush_reloads_as_loaded);
     RUN_TEST(test_gatekeeper_hierarchy_and_non_escalation);
     RUN_TEST(test_gatekeeper_preferences_redaction_and_logs);
     return UNITY_END();

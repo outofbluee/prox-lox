@@ -1,0 +1,124 @@
+# Contrato de integração RFID, Permission Engine, API e Web Panel
+
+## Objetivo e estado
+
+Este documento registra as decisões aprovadas para autenticação administrativa por RFID e define os dados que precisam atravessar os módulos. Ele é um contrato arquitetural, não uma descrição de funcionalidades já implementadas.
+
+Contexto: firmware ESP-IDF 5.5.2, ESP32 clássico como alvo principal, ESP32-C3 como alvo temporário de testes, `esp_http_server`, Permission Engine C++ e adapter C.
+
+**A leitura RFID física, a resolução de credenciais e as sessões ainda não estão implementadas.** O modelo `User` do Engine contém UUID, nome, suspensão e memberships, mas não credenciais RFID. O adapter atual também não expõe resolução de credencial nem `authorizeDoorAction()` pela interface C.
+
+## Progresso da integração API
+
+A Tarefa 5 está em andamento. `GET /api/groups` e `GET /api/chrono-pies` já
+consultam snapshots reais do Permission Engine. `GET /api/users`,
+`GET /api/preferences` e `GET /api/logs` ainda usam providers mock e aguardam
+integração. `GET /api/device/status` continua retornando dados fixos; os
+indicadores de runtime disponíveis foram inspecionados, mas sua exposição à
+rota ainda não foi implementada. Os builds oficiais ESP-IDF 5.5.2 para ESP32 e
+ESP32-C3 foram aprovados na Tarefa 4.
+
+As decisões de autenticação RFID e sessão descritas neste documento são
+arquiteturais e aprovadas, mas não correspondem a código implementado. Nenhum
+endpoint está autenticado atualmente; não se deve interpretar os dois endpoints
+de leitura integrados como protegidos por sessão.
+
+## Decisões aprovadas
+
+| Tema | Decisão |
+|---|---|
+| Identidade | RFID identifica a credencial física. O firmware resolve a credencial para o UUID de um usuário cadastrado. |
+| Autorização de painel | O Permission Engine verifica usuário, suspensão e permissão `system.configure` (`PERM_SYS_CONFIG`). Só um resultado confiável aprovado autoriza criar sessão. |
+| UUID | A API nunca aceita UUID fornecido pelo navegador como identidade autenticada. O UUID do ator vem somente de uma sessão validada. |
+| Quantidade de sessões | Uma sessão administrativa ativa por dispositivo. Nova autenticação válida substitui a anterior. |
+| Token | Aleatório, imprevisível, independente do UUID e armazenado somente em RAM no firmware. |
+| Expiração | Inicialmente 15 minutos sem atividade. Atividade autorizada renova a validade. |
+| Encerramento | Expiração, revogação ou desativação física do painel encerra a sessão. |
+| Transporte | O frontend envia o token em `Authorization: Bearer <token>`. |
+| Proteção de rotas | A API exige sessão nos endpoints administrativos, incluindo `/api/groups` e `/api/chrono-pies`. |
+| Confidencialidade | HTTP simples não protege token e conteúdo contra observação ou alteração na rede. HTTPS ou outra proteção adequada à rede de implantação precisa ser avaliada. |
+
+## Fluxo de autenticação
+
+1. O módulo RFID sinaliza uma credencial identificada. O identificador físico é encaminhado ao componente responsável pela resolução; não é tratado como UUID de usuário.
+2. O resolvedor de credenciais procura a associação cadastrada e obtém o UUID do usuário. Associação inexistente resulta em recusa, sem criar sessão.
+3. Um serviço confiável pede ao Permission Engine que autorize esse UUID para `PERM_SYS_CONFIG`, fornecendo o contexto temporal atual.
+4. O Engine verifica se o usuário existe, não está suspenso e tem a permissão no contexto temporal. O método C++ existente mais próximo é `PermissionEngine::authorizeDoorAction(actorUuid, requiredPerm, now, nowMs, epochSec, source, srcIp)`, que retorna `AuthDecision` com `allowed`, `matchedGroupUuid` e `reason`.
+5. Somente após `allowed == true`, a API cria o token aleatório e associa a sessão ao UUID retornado pelo resolvedor. A API não aceita do navegador um UUID para essa associação.
+6. O token só é entregue ao frontend pelo mecanismo que o grupo aprovar para vincular a autenticação física àquela instância do Web Panel. Esse mecanismo ainda está pendente; não se deve expor o token por uma rota aberta ou associá-lo a um UUID enviado pelo browser. Depois de recebê-lo, o frontend o mantém temporariamente e envia o bearer token nas chamadas protegidas.
+
+O método existente `authorizeDoorAction()` recebe um UUID já resolvido; ele **não** lê RFID nem associa identificadores RFID a usuários. Seu nome e seus eventos de auditoria têm origem na autorização de ações de acesso. A adequação de reutilizá-lo para autenticação administrativa deve ser confirmada pelo grupo. O adapter C atual não possui wrapper para esse método; não se deve presumir que a autenticação RFID já esteja acessível à API.
+
+## Contrato de dados e eventos entre módulos
+
+Os nomes abaixo descrevem mensagens conceituais necessárias à integração; não são tipos ou funções já presentes no repositório.
+
+| Evento/resultado | Emissor → receptor | Dados mínimos | Regra |
+|---|---|---|---|
+| `CredentialIdentified` | RFID → resolvedor | Identificador lido e origem/leitor, se houver | Não contém UUID de ator fornecido pelo navegador. Política de retenção e exposição do identificador físico ainda precisa ser definida. |
+| `CredentialResolved` | resolvedor → serviço de autenticação | Resultado da busca e UUID do usuário quando encontrado | UUID só é confiável se veio do cadastro de credenciais. O modelo desse cadastro ainda não existe no Engine. |
+| `AuthenticationRequested` | serviço de autenticação → Engine | UUID resolvido, `PERM_SYS_CONFIG`, `ChronoPoint` e contexto de auditoria disponível | Sem credencial resolvida não se consulta autorização como se houvesse um usuário. |
+| `AuthenticationResult` | Engine → API | `allowed`, motivo (`reason`) e grupo correspondente, quando aplicável | Recusa não cria nem substitui sessão. A API converte o resultado em resposta de autenticação sem expor detalhes internos desnecessários. |
+| `SessionCreated` | API → mecanismo de entrega aprovado → frontend | Token opaco, independente do UUID | Emitido somente após autenticação aprovada; como o vínculo seguro entre leitura física e browser ainda não foi definido, esta entrega não está implementada. Token nunca é registrado em logs nem persistido no LittleFS. |
+| `SessionValidated` | API → handler | UUID do ator obtido do registro RAM associado ao token | Nenhum parâmetro do request pode substituir esse UUID. |
+| `SessionRevoked` | API/painel → gerenciador de sessão | Motivo/origem da revogação | Remove a sessão ativa do dispositivo; token deixa de ser aceito. |
+| `PanelDeactivated` | controle físico → API/gerenciador | Evento confiável de desativação | Revoga a sessão. O sinal físico concreto ainda não foi escolhido. |
+
+Para a chamada de autorização, `ChronoPoint` no Engine é composto por `valid`, dia da semana (domingo `0` até sábado `6`) e minuto desde meia-noite. Também existem parâmetros `nowMs`, `epochSec`, `source` e `srcIp` no método C++; o significado e a fonte de cada um devem ser definidos pelo serviço de autenticação. O adapter C não deve inventar horário, usuário ou origem.
+
+## Contrato da sessão
+
+- O firmware mantém no máximo uma associação ativa token → UUID de usuário, somente em RAM.
+- A validade inicial é de 15 minutos desde a última atividade autorizada. A verificação de expiração ocorre antes de aceitar cada request protegido.
+- Uma nova autenticação aprovada substitui a associação anterior. A substituição deve deixar o token anterior inválido.
+- Expiração, revogação e desativação física removem a associação ativa.
+- O token não deve aparecer em logs, respostas de erro, LittleFS ou NVS.
+- O frontend deve enviar o token por `Authorization: Bearer`. O código atual de `webpanel/js/api.js` envia apenas `Accept: application/json`; ainda não há armazenamento nem envio de sessão.
+
+## Proteção da API
+
+O handler HTTP obtém a identidade por uma etapa comum de validação da sessão: lê o bearer token, valida existência e expiração, e recebe o UUID associado. Os handlers encaminham esse UUID ao provider, que chama a operação autorizada adequada do adapter. `httpd_req_t` não contém hoje uma identidade de sessão configurada, e as rotas são registradas com `user_ctx = NULL`.
+
+As consultas de preferências e logs já possuem funções C autorizadas que recebem `actor_uuid` e contexto temporal. As leituras de grupos, Chrono-Pies e usuários usam snapshots sem ator e sem autorização por operação. A proteção dessas rotas deve, no mínimo, exigir sessão válida na API. O grupo ainda precisa decidir se a permissão será revalidada no Engine a cada request, especialmente depois de suspensão, alteração de grupo ou revogação de `system.configure` enquanto a sessão continua ativa.
+
+As rotas administrativas existentes são `GET /api/users`, `/api/groups`, `/api/chrono-pies`, `/api/preferences` e `/api/logs`. A classificação de `/api/device/status` como pública ou protegida ainda precisa ser decidida. Hoje todos os handlers estão sem autenticação.
+
+## Responsabilidades
+
+| Módulo | Responsabilidade |
+|---|---|
+| RFID | Ler credencial física e emitir identificação confiável. Não autoriza permissões REST. |
+| Resolvedor de credenciais | Associar identificador RFID cadastrado a usuário; componente/modelo ainda pendente. |
+| Permission Engine | Verificar existência, suspensão e `PERM_SYS_CONFIG`; permanece autoridade da autorização. |
+| Adapter C | Expor chamadas tipadas entre API e Engine, sincronizadas; ainda falta expor a autorização necessária ao fluxo RFID. |
+| API | Receber resultado confiável, criar/substituir, validar, renovar e revogar sessão; validar bearer em rotas protegidas; obter UUID exclusivamente da sessão. |
+| Web Panel | Iniciar autenticação pelo fluxo aprovado, manter token temporariamente e anexá-lo às requisições. Nunca escolher o UUID autenticado. |
+
+## Segurança e limitações de transporte
+
+O bearer token concede acesso enquanto a sessão é válida e deve ser tratado como segredo. TLS não está configurado pelo contrato atual: HTTP simples deixa token, UUID e dados administrativos expostos à observação e a ataques de intermediário na rede. Antes de implantação fora de uma rede de teste controlada, o grupo deve escolher HTTPS ou outra proteção que ofereça confidencialidade e integridade, e documentar provisionamento e confiança de certificados/chaves.
+
+Também é necessário limitar tentativas repetidas de autenticação RFID. A política de contagem, janela de tempo, bloqueio, recuperação e auditoria ainda não foi aprovada. O mecanismo deve evitar registrar tokens e evitar expor identificadores RFID em logs comuns.
+
+## Detalhes técnicos ainda pendentes
+
+1. Modelo e armazenamento do cadastro RFID → UUID, responsáveis pelo ciclo de vida das credenciais e comportamento para credencial duplicada/revogada.
+2. Interface entre leitor RFID, resolvedor, Engine e API; evento físico que indica credencial apresentada e sinal que desativa o painel.
+3. Se `authorizeDoorAction(..., PERM_SYS_CONFIG, ...)` será reutilizado para autenticação administrativa ou se o Engine precisará de uma operação específica, sem duplicar regras de autorização.
+4. Exposição dessa decisão pela interface C do adapter e formato de erros recusados.
+5. Política de revalidação de permissões durante uma sessão ativa e classificação de acesso para `/api/device/status`.
+6. Fonte e validade do relógio para `ChronoPoint`, `nowMs` e `epochSec`, incluindo comportamento quando horário não está sincronizado.
+7. Algoritmo, tamanho e fonte criptograficamente segura do token; a fonte precisa ser verificada para o estado de inicialização e os targets ESP32/ESP32-C3.
+8. Sincronização atômica de criação, substituição, expiração e revogação da única sessão sob requests concorrentes.
+9. Definição precisa de “atividade autorizada” que renova os 15 minutos e se há ou não limite absoluto de duração. Nenhum limite absoluto foi aprovado.
+10. Local temporário do token no Web Panel e comportamento após reload/fechamento; o cliente atual não envia `Authorization` nem possui fluxo de sessão.
+11. Estratégia contra tentativas repetidas de autenticação e implantação de HTTPS/outra proteção de transporte.
+12. Como associar a autenticação física ao browser correto e entregar o token sem criar uma rota de obtenção aberta ou confiar em UUID informado pelo cliente.
+
+## Referências atuais no código
+
+- `permission_engine/PermissionEngine.h` e `PermissionEngine.cpp`: `authorizeDoorAction()`, permissões e operações autorizadas.
+- `permission_engine/AuthModels.h`: `User` sem campos de credencial RFID.
+- `components/proxlox_permission_engine/include/permission_engine_adapter.h`: interface C atual; não contém wrapper C de `authorizeDoorAction()` nem uma entidade de sessão.
+- `components/proxlox_api/src/routes/`: handlers REST atuais, registrados sem sessão.
+- `webpanel/js/api.js`: cliente que atualmente não envia token de autenticação.

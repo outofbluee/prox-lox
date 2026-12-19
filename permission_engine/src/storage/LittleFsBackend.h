@@ -3,6 +3,8 @@
 #ifndef PROXLOX_NATIVE_TEST
 
 #include <LittleFS.h>
+#include "esp_partition.h"
+#include "esp_littlefs.h"
 #include "IStorageBackend.h"
 
 namespace proxlox {
@@ -13,7 +15,17 @@ namespace proxlox {
 class LittleFsBackend : public IStorageBackend {
 public:
     bool begin() override {
-        return LittleFS.begin(true);
+        return LittleFS.begin(false, "/littlefs", 10, kPartitionLabel);
+    }
+
+    /** Formats only kPartitionLabel. Call only from explicit provisioning flow. */
+    bool formatPartition() {
+        const esp_partition_t* partition = esp_partition_find_first(
+            ESP_PARTITION_TYPE_DATA,
+            ESP_PARTITION_SUBTYPE_DATA_LITTLEFS,
+            kPartitionLabel);
+        if (partition == nullptr) return false;
+        return esp_littlefs_format(kPartitionLabel) == ESP_OK;
     }
 
     bool exists(const char* path) override {
@@ -82,6 +94,9 @@ public:
         if (!path || !LittleFS.exists(path)) return false;
         return LittleFS.remove(path);
     }
+
+private:
+    static constexpr const char* kPartitionLabel = "spiffs";
 };
 
 }  // namespace proxlox

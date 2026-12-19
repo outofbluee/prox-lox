@@ -3,6 +3,7 @@
 #include <unity.h>
 #include "storage/IStorageBackend.h"
 #include "storage/JsonCodec.h"
+#include "storage/ProvisioningIdAuthorization.h"
 #include "storage/StorageManager.h"
 
 using namespace proxlox;
@@ -12,6 +13,7 @@ namespace {
 class InMemoryStorageBackend : public IStorageBackend {
 public:
     std::map<std::string, std::string> files;
+    bool failAtomicWrites = false;
 
     bool begin() override { return true; }
 
@@ -28,6 +30,7 @@ public:
     }
 
     bool writeFileAtomic(const char* path, const char* content) override {
+        if (failAtomicWrites) return false;
         if (!path || !content) return false;
         files[path] = content;
         return true;
@@ -58,6 +61,47 @@ public:
         if (!path) return false;
         return files.erase(path) > 0;
     }
+};
+
+struct FakeProvisioningNvs {
+    bool hasHighWater = false;
+    uint32_t highWater = 0;
+    bool hasLegacyId = false;
+    uint32_t legacyId = 0;
+    ProvisioningStoreWrite writeResult = ProvisioningStoreWrite::Ok;
+    bool failConfirmation = false;
+};
+
+class FakeProvisioningIdStore : public IProvisioningIdStore {
+public:
+    explicit FakeProvisioningIdStore(FakeProvisioningNvs& nvs) : nvs_(nvs) {}
+
+    ProvisioningStoreRead readHighWater(uint32_t& outId) override {
+        if (!nvs_.hasHighWater) return ProvisioningStoreRead::NotFound;
+        outId = nvs_.highWater;
+        return ProvisioningStoreRead::Ok;
+    }
+
+    ProvisioningStoreRead readLegacyId(uint32_t& outId) override {
+        if (!nvs_.hasLegacyId) return ProvisioningStoreRead::NotFound;
+        outId = nvs_.legacyId;
+        return ProvisioningStoreRead::Ok;
+    }
+
+    ProvisioningStoreWrite writeHighWater(uint32_t id) override {
+        if (nvs_.writeResult != ProvisioningStoreWrite::Ok) return nvs_.writeResult;
+        nvs_.hasHighWater = true;
+        nvs_.highWater = id;
+        return ProvisioningStoreWrite::Ok;
+    }
+
+    ProvisioningStoreRead confirmHighWater(uint32_t& outId) override {
+        if (nvs_.failConfirmation) return ProvisioningStoreRead::Error;
+        return readHighWater(outId);
+    }
+
+private:
+    FakeProvisioningNvs& nvs_;
 };
 
 }  // namespace
@@ -133,6 +177,65 @@ static void test_groups_and_users_roundtrip() {
     TEST_ASSERT_FALSE(dst.hasPermissionInGroupAt("u-jao-002", "g-lab-002", PERM_DOOR_OPEN, mon2000));
 }
 
+static void test_storage_begin_first_boot_classification() {
+    InMemoryStorageBackend backend;
+    PermissionEngine engine(backend);
+    Group stale;
+    stale.uuid = "stale";
+    TEST_ASSERT_TRUE(engine.addGroup(stale));
+
+    TEST_ASSERT_TRUE(engine.beginStorage(100));
+    TEST_ASSERT_TRUE(engine.storageInitializationState() == StorageInitializationState::FirstBoot);
+    TEST_ASSERT_EQUAL_UINT32(0, engine.groupCount());
+    TEST_ASSERT_EQUAL_UINT32(0, engine.userCount());
+}
+
+static void test_storage_begin_loads_complete_set() {
+    InMemoryStorageBackend backend;
+    backend.files[kPreferencesPath] = R"({"setup_completed":true,"current-mode":"peace mode"})";
+    backend.files[kGroupsPath] = R"({"groups":[{"g-UUID":"g1","g-name":"Group","rank":1,"roles":{"member":{"rank":1,"permissions":["open"]}}}]})";
+    backend.files[kUsersPath] = R"({"users":[{"u-UUID":"u1","u-name":"User","suspended":false,"groups":[{"g-UUID":"g1","role":"member"}]}]})";
+
+    PermissionEngine engine(backend);
+    TEST_ASSERT_TRUE(engine.beginStorage(200));
+    TEST_ASSERT_TRUE(engine.storageInitializationState() == StorageInitializationState::Loaded);
+    TEST_ASSERT_EQUAL_UINT32(1, engine.groupCount());
+    TEST_ASSERT_EQUAL_UINT32(1, engine.userCount());
+    TEST_ASSERT_TRUE(engine.isSetupCompleted());
+    TEST_ASSERT_EQUAL_STRING("peace mode", engine.currentMode().c_str());
+}
+
+static void test_storage_begin_rejects_partial_file_set() {
+    InMemoryStorageBackend backend;
+    backend.files[kPreferencesPath] = R"({})";
+    backend.files[kGroupsPath] = R"({"groups":[]})";
+
+    PermissionEngine engine(backend);
+    Group sentinel;
+    sentinel.uuid = "sentinel";
+    TEST_ASSERT_TRUE(engine.addGroup(sentinel));
+    TEST_ASSERT_FALSE(engine.beginStorage(300));
+    TEST_ASSERT_TRUE(engine.storageInitializationState() == StorageInitializationState::Failed);
+    TEST_ASSERT_EQUAL_UINT32(1, engine.groupCount());
+    TEST_ASSERT_EQUAL_STRING("sentinel", engine.groups()[0].uuid.c_str());
+}
+
+static void test_storage_begin_rejects_invalid_json_without_partial_commit() {
+    InMemoryStorageBackend backend;
+    backend.files[kPreferencesPath] = R"({})";
+    backend.files[kGroupsPath] = R"({"groups":[{"g-UUID":"loaded-too-early","g-name":"Group"}]})";
+    backend.files[kUsersPath] = R"({invalid json)";
+
+    PermissionEngine engine(backend);
+    Group sentinel;
+    sentinel.uuid = "sentinel";
+    TEST_ASSERT_TRUE(engine.addGroup(sentinel));
+    TEST_ASSERT_FALSE(engine.beginStorage(400));
+    TEST_ASSERT_TRUE(engine.storageInitializationState() == StorageInitializationState::Failed);
+    TEST_ASSERT_EQUAL_UINT32(1, engine.groupCount());
+    TEST_ASSERT_EQUAL_STRING("sentinel", engine.groups()[0].uuid.c_str());
+}
+
 static void test_ram_debounce_and_reload() {
     InMemoryStorageBackend backend;
     PermissionEngine engine;
@@ -148,13 +251,14 @@ static void test_ram_debounce_and_reload() {
     p.useStaticIp = true;
     storage.updatePreferences(p, 3000);
     storage.markGroupsDirty(3200);
+    storage.markUsersDirty(3200);
 
     storage.tick(5000, engine);  // Only 1800ms since last dirty mark (3200)
     TEST_ASSERT_EQUAL_UINT32(0, storage.flashWriteCount());
     TEST_ASSERT_TRUE(storage.hasPendingConfigWrites());
 
-    storage.tick(8200, engine);  // 5000ms idle reached -> 2 atomic writes (prefs + groups)
-    TEST_ASSERT_EQUAL_UINT32(2, storage.flashWriteCount());
+    storage.tick(8200, engine);  // 5000ms idle reached -> 3 atomic writes (prefs + groups + users)
+    TEST_ASSERT_EQUAL_UINT32(3, storage.flashWriteCount());
     TEST_ASSERT_FALSE(storage.hasPendingConfigWrites());
 
     // Verify persisted preferences reload cleanly
@@ -222,11 +326,170 @@ static void test_log_queue_triggers_and_16kb_rotation() {
     TEST_ASSERT_TRUE(backend.fileSize(kLogsPath) < kLogMaxBytes);
 }
 
+static void test_tick_reports_flush_failure_without_losing_readiness() {
+    InMemoryStorageBackend backend;
+    backend.files[kPreferencesPath] = R"({})";
+    backend.files[kGroupsPath] = R"({"groups":[]})";
+    backend.files[kUsersPath] = R"({"users":[]})";
+
+    PermissionEngine engine;
+    StorageManager storage(backend);
+    TEST_ASSERT_TRUE(storage.begin(engine, 0));
+    TEST_ASSERT_TRUE(storage.initializationState() == StorageInitializationState::Loaded);
+
+    SystemPreferences updated = storage.preferences();
+    updated.currentMode = "peace mode";
+    storage.updatePreferences(updated, 100);
+    backend.failAtomicWrites = true;
+    TEST_ASSERT_FALSE(storage.tick(100 + kConfigDebounceMs, engine));
+    TEST_ASSERT_TRUE(storage.initializationState() == StorageInitializationState::Loaded);
+    TEST_ASSERT_TRUE(storage.hasPendingConfigWrites());
+
+    backend.failAtomicWrites = false;
+    TEST_ASSERT_TRUE(storage.tick(101 + kConfigDebounceMs, engine));
+    TEST_ASSERT_TRUE(storage.initializationState() == StorageInitializationState::Loaded);
+    TEST_ASSERT_FALSE(storage.hasPendingConfigWrites());
+}
+
+static void test_provisioning_ids_are_monotonic_and_persistent() {
+    FakeProvisioningNvs nvs;
+    FakeProvisioningIdStore firstBootStore(nvs);
+    constexpr uint32_t idA = 0x80000001U;
+    constexpr uint32_t idB = 0x80000002U;
+
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(idA, firstBootStore) ==
+                     ProvisioningIdResult::Authorized);
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(idB, firstBootStore) ==
+                     ProvisioningIdResult::Authorized);
+    TEST_ASSERT_TRUE(nvs.hasHighWater);
+    TEST_ASSERT_EQUAL_UINT32(idB, nvs.highWater);
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(idA, firstBootStore) ==
+                     ProvisioningIdResult::AlreadyConsumed);
+
+    // A new store object models a reboot while the NVS contents persist.
+    FakeProvisioningIdStore afterReboot(nvs);
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(idA, afterReboot) ==
+                     ProvisioningIdResult::AlreadyConsumed);
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(idB, afterReboot) ==
+                     ProvisioningIdResult::AlreadyConsumed);
+}
+
+static void test_provisioning_migrates_legacy_ids_and_reserves_old_range() {
+    FakeProvisioningNvs nvs;
+    nvs.hasLegacyId = true;
+    nvs.legacyId = 77;
+    FakeProvisioningIdStore store(nvs);
+
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(77, store) ==
+                     ProvisioningIdResult::AlreadyConsumed);
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(0x7fffffffU, store) ==
+                     ProvisioningIdResult::AlreadyConsumed);
+    TEST_ASSERT_TRUE(ProvisioningIdAuthorization::consume(0x80000000U, store) ==
+                     ProvisioningIdResult::Authorized);
+}
+
+static void test_provisioning_persistence_failures_never_format() {
+    for (ProvisioningStoreWrite failure : {ProvisioningStoreWrite::Error,
+                                           ProvisioningStoreWrite::NoSpace}) {
+        FakeProvisioningNvs nvs;
+        nvs.writeResult = failure;
+        FakeProvisioningIdStore store(nvs);
+        unsigned int formatCalls = 0;
+
+        const ProvisioningFlowResult result = ProvisioningIdAuthorization::run(
+            0x80000010U,
+            store,
+            []() { return false; },
+            [&formatCalls]() {
+                ++formatCalls;
+                return true;
+            });
+
+        TEST_ASSERT_TRUE(result == ProvisioningFlowResult::Blocked);
+        TEST_ASSERT_EQUAL_UINT32(0, formatCalls);
+        TEST_ASSERT_FALSE(nvs.hasHighWater);
+    }
+}
+
+static void test_provisioning_confirmation_failure_never_formats() {
+    FakeProvisioningNvs nvs;
+    nvs.failConfirmation = true;
+    FakeProvisioningIdStore store(nvs);
+    unsigned int formatCalls = 0;
+
+    const ProvisioningFlowResult result = ProvisioningIdAuthorization::run(
+        0x80000020U,
+        store,
+        []() { return false; },
+        [&formatCalls]() {
+            ++formatCalls;
+            return true;
+        });
+
+    TEST_ASSERT_TRUE(result == ProvisioningFlowResult::Blocked);
+    TEST_ASSERT_EQUAL_UINT32(0, formatCalls);
+}
+
+static void test_provisioning_persists_id_before_format_callback() {
+    FakeProvisioningNvs nvs;
+    FakeProvisioningIdStore store(nvs);
+    bool formatSawCommittedId = false;
+    unsigned int mountCalls = 0;
+
+    const ProvisioningFlowResult result = ProvisioningIdAuthorization::run(
+        0x80000030U,
+        store,
+        [&mountCalls]() { return ++mountCalls > 1; },
+        [&nvs, &formatSawCommittedId]() {
+            formatSawCommittedId = nvs.hasHighWater &&
+                                   nvs.highWater == 0x80000030U;
+            return true;
+        });
+
+    TEST_ASSERT_TRUE(result == ProvisioningFlowResult::FormattedAndMounted);
+    TEST_ASSERT_EQUAL_UINT32(2, mountCalls);
+    TEST_ASSERT_TRUE(formatSawCommittedId);
+}
+
+static void test_zero_provisioning_id_never_formats() {
+    FakeProvisioningNvs nvs;
+    FakeProvisioningIdStore store(nvs);
+    unsigned int mountCalls = 0;
+    unsigned int formatCalls = 0;
+
+    const ProvisioningFlowResult result = ProvisioningIdAuthorization::run(
+        0,
+        store,
+        [&mountCalls]() {
+            ++mountCalls;
+            return false;
+        },
+        [&formatCalls]() {
+            ++formatCalls;
+            return true;
+        });
+
+    TEST_ASSERT_TRUE(result == ProvisioningFlowResult::Disabled);
+    TEST_ASSERT_EQUAL_UINT32(0, mountCalls);
+    TEST_ASSERT_EQUAL_UINT32(0, formatCalls);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_preferences_json_roundtrip);
     RUN_TEST(test_groups_and_users_roundtrip);
+    RUN_TEST(test_storage_begin_first_boot_classification);
+    RUN_TEST(test_storage_begin_loads_complete_set);
+    RUN_TEST(test_storage_begin_rejects_partial_file_set);
+    RUN_TEST(test_storage_begin_rejects_invalid_json_without_partial_commit);
     RUN_TEST(test_ram_debounce_and_reload);
     RUN_TEST(test_log_queue_triggers_and_16kb_rotation);
+    RUN_TEST(test_tick_reports_flush_failure_without_losing_readiness);
+    RUN_TEST(test_provisioning_ids_are_monotonic_and_persistent);
+    RUN_TEST(test_provisioning_migrates_legacy_ids_and_reserves_old_range);
+    RUN_TEST(test_provisioning_persistence_failures_never_format);
+    RUN_TEST(test_provisioning_confirmation_failure_never_formats);
+    RUN_TEST(test_provisioning_persists_id_before_format_callback);
+    RUN_TEST(test_zero_provisioning_id_never_formats);
     return UNITY_END();
 }

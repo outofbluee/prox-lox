@@ -216,6 +216,7 @@ bool deserializeGroups(const char* json, PermissionEngine& engine) {
     if (groupsArr.isNull()) return false;
 
     for (JsonObjectConst gObj : groupsArr) {
+        if (gObj.isNull()) return false;
         Group grp;
         grp.uuid = gObj["g-UUID"] | "";
         grp.name = gObj["g-name"] | "";
@@ -236,9 +237,7 @@ bool deserializeGroups(const char* json, PermissionEngine& engine) {
             }
         }
 
-        if (!grp.uuid.isEmpty()) {
-            engine.addGroup(grp);
-        }
+        if (grp.uuid.isEmpty() || !engine.addGroup(grp)) return false;
     }
     return true;
 }
@@ -283,27 +282,24 @@ bool deserializeUsers(const char* json, PermissionEngine& engine) {
     if (usersArr.isNull()) return false;
 
     for (JsonObjectConst uObj : usersArr) {
+        if (uObj.isNull()) return false;
         User usr;
         usr.uuid      = uObj["u-UUID"] | "";
         usr.name      = uObj["u-name"] | "";
         usr.suspended = uObj["suspended"] | false;
-        if (usr.uuid.isEmpty() || !engine.addUser(usr)) {
-            continue;
-        }
+        if (usr.uuid.isEmpty() || !engine.addUser(usr)) return false;
 
         JsonArrayConst memsArr = uObj["groups"].as<JsonArrayConst>();
-        if (memsArr.isNull()) continue;
+        if (memsArr.isNull()) return false;
 
         for (JsonObjectConst mObj : memsArr) {
             const char* gUuid = mObj["g-UUID"] | "";
             const char* role  = mObj["role"] | "";
-            if (!engine.assignUserToGroup(usr.uuid, gUuid, role)) {
-                continue;
-            }
+            if (!engine.assignUserToGroup(usr.uuid, gUuid, role)) return false;
 
             const ChronoPie pie = readChronoPieField(mObj["chrono_pie"]);
             if (pie.isDefined()) {
-                engine.setMembershipChronoPie(usr.uuid, gUuid, pie);
+                if (!engine.setMembershipChronoPie(usr.uuid, gUuid, pie)) return false;
             }
 
             JsonObjectConst ovObj = mObj["permission_overrides"].as<JsonObjectConst>();
@@ -314,10 +310,10 @@ bool deserializeUsers(const char* json, PermissionEngine& engine) {
                     readPermissionArray(ovObj["grant"].as<JsonArrayConst>());
                 // Aplica deny antes do grant para que um grant explícito limpe um deny antigo nos mesmos bits.
                 if (denyMask != PERM_NONE) {
-                    engine.denyInGroup(usr.uuid, gUuid, denyMask);
+                    if (!engine.denyInGroup(usr.uuid, gUuid, denyMask)) return false;
                 }
                 if (grantMask != PERM_NONE) {
-                    engine.grantInGroup(usr.uuid, gUuid, grantMask);
+                    if (!engine.grantInGroup(usr.uuid, gUuid, grantMask)) return false;
                 }
             }
         }

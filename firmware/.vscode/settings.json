@@ -1,0 +1,40 @@
+{
+  "C_Cpp.intelliSenseEngine": "default",
+  "idf.extensionActivationMode": "always",
+  "cmake.configureOnOpen": false,
+  "cmake.configureOnEdit": false,
+  "cmake.automaticReconfigure": false,
+  "cmake.autoSelectActiveFolder": false,
+  "cmake.options.advanced": {
+    "build": {
+      "statusBarVisibility": "inherit",
+      "inheritDefault": "hidden"
+    },
+    "launch": {
+      "statusBarVisibility": "inherit",
+      "inheritDefault": "hidden"
+    },
+    "debug": {
+      "statusBarVisibility": "inherit",
+      "inheritDefault": "hidden"
+    }
+  },
+  "idf.openOcdConfigs": [
+    "board/esp32c3-builtin.cfg"
+  ],
+  "idf.port": "/dev/ttyACM0",
+  "idf.currentSetup": "/home/jean/.espressif/v5.5.2/esp-idf",
+  "idf.customExtraVars": {
+    "IDF_PATH": "/home/jean/.espressif/v5.5.2/esp-idf",
+    "IDF_TOOLS_PATH": "/home/jean/.espressif/tools",
+    "IDF_PYTHON_ENV_PATH": "/home/jean/.espressif/tools/python/v5.5.2/venv",
+    "ESP_ROM_ELF_DIR": "/home/jean/.espressif/tools/esp-rom-elfs/20241011"
+  },
+  "clangd.path": "/home/jean/.espressif/tools/esp-clang/esp-19.1.2_20250312/esp-clang/bin/clangd",
+  "clangd.arguments": [
+    "--background-index",
+    "--query-driver=**",
+    "--compile-commands-dir=/home/jean/Sync/school/projetos/prox-lox/firmware/build/esp32"
+  ],
+  "idf.flashType": "UART"
+}

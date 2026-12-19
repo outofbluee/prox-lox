@@ -1,6 +1,8 @@
 #include "StorageManager.h"
 #include <cstring>
+#include <limits>
 #include <string>
+#include <utility>
 #include "JsonCodec.h"
 #include "permission_engine/PermissionEngine.h"
 
@@ -39,6 +41,7 @@ StorageManager::StorageManager(IStorageBackend* backend) : backend_(backend) {
 StorageManager::StorageManager(IStorageBackend& backend) : StorageManager(&backend) {}
 
 bool StorageManager::begin(PermissionEngine& engine, uint32_t nowMs) {
+    initializationState_ = StorageInitializationState::Failed;
     lastDirtyMs_ = nowMs;
     lastLogFlushMs_ = nowMs;
 
@@ -49,42 +52,58 @@ bool StorageManager::begin(PermissionEngine& engine, uint32_t nowMs) {
         return false;
     }
 
-    bool allOk = true;
-    String content;
+    const bool hasPreferences = backend_->exists(kPreferencesPath);
+    const bool hasGroups = backend_->exists(kGroupsPath);
+    const bool hasUsers = backend_->exists(kUsersPath);
+    const unsigned int presentCount = static_cast<unsigned int>(hasPreferences) +
+                                      static_cast<unsigned int>(hasGroups) +
+                                      static_cast<unsigned int>(hasUsers);
 
-    if (backend_->exists(kPreferencesPath)) {
-        if (backend_->readFile(kPreferencesPath, content)) {
-            if (!JsonCodec::deserializePreferences(content.c_str(), prefs_)) {
-                allOk = false;
-            }
-        } else {
-            allOk = false;
-        }
+    if (presentCount == 0U) {
+        PermissionEngine emptyEngine;
+        SystemPreferences defaults;
+        engine.swapLoadedData(emptyEngine);
+        using std::swap;
+        swap(prefs_, defaults);
+        prefsDirty_ = false;
+        groupsDirty_ = false;
+        usersDirty_ = false;
+        initializationState_ = StorageInitializationState::FirstBoot;
+        return true;
+    }
+    if (presentCount != 3U) {
+        return false;
     }
 
-    if (backend_->exists(kGroupsPath)) {
-        content = "";
-        if (backend_->readFile(kGroupsPath, content)) {
-            if (!JsonCodec::deserializeGroups(content.c_str(), engine)) {
-                allOk = false;
-            }
-        } else {
-            allOk = false;
-        }
+    String preferencesJson;
+    String groupsJson;
+    String usersJson;
+    if (!backend_->readFile(kPreferencesPath, preferencesJson) ||
+        !backend_->readFile(kGroupsPath, groupsJson) ||
+        !backend_->readFile(kUsersPath, usersJson)) {
+        return false;
     }
 
-    if (backend_->exists(kUsersPath)) {
-        content = "";
-        if (backend_->readFile(kUsersPath, content)) {
-            if (!JsonCodec::deserializeUsers(content.c_str(), engine)) {
-                allOk = false;
-            }
-        } else {
-            allOk = false;
-        }
+    // Decode into isolated temporary state. The live Engine and preferences are
+    // untouched unless all three files have been read and decoded successfully.
+    PermissionEngine stagedEngine;
+    SystemPreferences stagedPreferences;
+    if (!JsonCodec::deserializePreferences(preferencesJson.c_str(), stagedPreferences) ||
+        !JsonCodec::deserializeGroups(groupsJson.c_str(), stagedEngine) ||
+        !JsonCodec::deserializeUsers(usersJson.c_str(), stagedEngine)) {
+        return false;
     }
 
-    return allOk;
+    // Both Engine collections are transferred by vector swap, avoiding an
+    // allocation-prone partial copy during commit. Preferences are swapped too.
+    engine.swapLoadedData(stagedEngine);
+    using std::swap;
+    swap(prefs_, stagedPreferences);
+    prefsDirty_ = false;
+    groupsDirty_ = false;
+    usersDirty_ = false;
+    initializationState_ = StorageInitializationState::Loaded;
+    return true;
 }
 
 void StorageManager::updatePreferences(const SystemPreferences& prefs, uint32_t nowMs) {
@@ -155,14 +174,18 @@ bool StorageManager::readRecentLogs(std::vector<LogEntry>& outEntries, size_t ma
     return true;
 }
 
-void StorageManager::tick(uint32_t nowMs,
+bool StorageManager::tick(uint32_t nowMs,
                           PermissionEngine& engine,
                           uint32_t freeHeapBytes) {
-    if (!backend_) return;
+    if (!backend_) return false;
+
+    bool maintenanceOk = true;
 
     if (hasPendingConfigWrites() &&
         static_cast<uint32_t>(nowMs - lastDirtyMs_) >= kConfigDebounceMs) {
-        flushDirtyConfigs(engine);
+        if (!flushDirtyConfigs(engine)) {
+            maintenanceOk = false;
+        }
     }
 
     const bool timeElapsed =
@@ -170,8 +193,12 @@ void StorageManager::tick(uint32_t nowMs,
     const bool lowHeap = freeHeapBytes < kMinFreeHeapBytes;
 
     if (!logQueue_.empty() && (timeElapsed || lowHeap)) {
-        flushLogs(nowMs);
+        if (!flushLogs(nowMs)) {
+            maintenanceOk = false;
+        }
     }
+
+    return maintenanceOk;
 }
 
 bool StorageManager::flushDirtyConfigs(PermissionEngine& engine) {
@@ -238,9 +265,19 @@ bool StorageManager::flushLogs(uint32_t nowMs) {
     String line;
     for (const auto& entry : logQueue_) {
         line = "";
-        if (JsonCodec::serializeLogEntryLine(entry, line)) {
-            batch += line;
-            batch += "\n";
+        if (!JsonCodec::serializeLogEntryLine(entry, line)) {
+            return false;
+        }
+        const size_t previousLength = batch.length();
+        const size_t maxLength = std::numeric_limits<size_t>::max();
+        if (previousLength == maxLength ||
+            line.length() > maxLength - previousLength - 1U) {
+            return false;
+        }
+        batch += line;
+        batch += "\n";
+        if (batch.length() != previousLength + line.length() + 1U) {
+            return false;
         }
     }
 

@@ -30,8 +30,11 @@ public:
 
     // --- Ciclo de vida e manutenção da persistência (Uso exclusivo do Orquestrador/Sistema) ---
     bool beginStorage(uint32_t nowMs = 0);
-    void tickStorage(uint32_t nowMs, uint32_t freeHeapBytes = 100000);
+    bool tickStorage(uint32_t nowMs, uint32_t freeHeapBytes = 100000);
     bool flushStorage(uint32_t nowMs);
+    StorageInitializationState storageInitializationState() const {
+        return storage_.initializationState();
+    }
 
     bool isSetupCompleted() const { return storage_.preferences().setupCompleted; }
     const String& currentMode() const { return storage_.preferences().currentMode; }
@@ -212,6 +215,9 @@ public:
     const std::vector<User>& users() const { return users_; }
 
 private:
+    friend class StorageManager;
+    void swapLoadedData(PermissionEngine& other);
+
     uint8_t bestGroupRank(const User& user) const;
     bool canModifyMemberInGroup(const User& actor,
                                 const User& target,

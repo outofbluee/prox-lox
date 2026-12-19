@@ -10,6 +10,13 @@ namespace proxlox {
 
 class PermissionEngine;
 
+enum class StorageInitializationState : uint8_t {
+    NotStarted,
+    FirstBoot,
+    Loaded,
+    Failed,
+};
+
 /**
  * @brief Motor interno de persistência que gerencia cache em RAM e fila de logs amigável à flash.
  *
@@ -22,6 +29,8 @@ public:
     explicit StorageManager(IStorageBackend& backend);
 
     bool hasBackend() const { return backend_ != nullptr; }
+
+    StorageInitializationState initializationState() const { return initializationState_; }
 
     /**
      * @brief Monta o armazenamento e carrega preferences, groups e users existentes para a RAM.
@@ -50,7 +59,7 @@ public:
     /**
      * @brief Ciclo periódico de manutenção: grava configs após debounce e descarrega logs por tempo/heap.
      */
-    void tick(uint32_t nowMs,
+    bool tick(uint32_t nowMs,
               PermissionEngine& engine,
               uint32_t freeHeapBytes = 100000);
 
@@ -74,6 +83,7 @@ private:
 
     IStorageBackend* backend_ = nullptr;
     SystemPreferences prefs_;
+    StorageInitializationState initializationState_ = StorageInitializationState::NotStarted;
 
     bool prefsDirty_          = false;
     bool groupsDirty_         = false;

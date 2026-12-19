@@ -1,4 +1,5 @@
 #include "PermissionEngine.h"
+#include <utility>
 
 namespace proxlox {
 
@@ -8,12 +9,17 @@ PermissionEngine::PermissionEngine(IStorageBackend* backend)
 PermissionEngine::PermissionEngine(IStorageBackend& backend)
     : storage_(&backend) {}
 
+void PermissionEngine::swapLoadedData(PermissionEngine& other) {
+    groups_.swap(other.groups_);
+    users_.swap(other.users_);
+}
+
 bool PermissionEngine::beginStorage(uint32_t nowMs) {
     return storage_.begin(*this, nowMs);
 }
 
-void PermissionEngine::tickStorage(uint32_t nowMs, uint32_t freeHeapBytes) {
-    storage_.tick(nowMs, *this, freeHeapBytes);
+bool PermissionEngine::tickStorage(uint32_t nowMs, uint32_t freeHeapBytes) {
+    return storage_.tick(nowMs, *this, freeHeapBytes);
 }
 
 bool PermissionEngine::flushStorage(uint32_t nowMs) {

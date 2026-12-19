@@ -1,0 +1,44 @@
+menu "Prox-Lox Wi-Fi"
+
+config PROXLOX_WIFI_SSID
+    string "Wi-Fi SSID"
+    default ""
+    help
+        SSID for the Wi-Fi network used by the firmware.
+
+config PROXLOX_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+    help
+        Password for the Wi-Fi network. This value is stored in the local,
+        git-ignored sdkconfig file and must not be committed.
+
+endmenu
+
+menu "Prox-Lox LittleFS physical persistence test"
+
+config PROXLOX_LITTLEFS_PERSISTENCE_TEST
+    bool "Run one-time persistence test on FirstBoot"
+    default n
+    help
+        Test-only path for a development unit. On FirstBoot, bootstrap a demo
+        administrator and persist the three JSON files. The firmware does not
+        reboot automatically. Disable this option after confirming success and
+        before using the image outside the test unit.
+
+endmenu
+
+menu "Prox-Lox LittleFS provisioning"
+
+config PROXLOX_LITTLEFS_PROVISIONING_ID
+    hex "Monotonic LittleFS provisioning authorization ID"
+    range 0x0 0xFFFFFFFF
+    default 0
+    help
+        Zero disables provisioning. Each non-zero ID must be greater than every
+        ID previously consumed on this unit. The high-water mark is recorded and
+        confirmed in NVS before formatting. IDs cannot be reused or rolled back.
+        If the legacy provisioning marker exists, the previous signed-int ID
+        range is reserved and new IDs must be greater than 0x7fffffff.
+
+endmenu
