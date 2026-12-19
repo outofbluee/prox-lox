@@ -50,6 +50,24 @@ LittleFS. A API da wrapper Arduino, `LittleFS.format()`, também delega para
 interno do label mantido pela wrapper. A operação não seleciona partição por
 ordem nem formata NVS, aplicação ou flash inteira.
 
-Esta etapa não executa formatação nem gravação em hardware. A primeira execução
-do fluxo e a confirmação do estado `FirstBoot` ainda precisam ser verificadas
-na placa física.
+## Resultado físico registrado
+
+Na placa ESP32-C3, o procedimento foi iniciado com provision ID `3`. O monitor
+serial apresentou:
+
+```text
+LittleFS mounted; no format performed (provision ID=3)
+```
+
+Isso confirma que, nessa execução, a partição montou sem ser formatada. A
+formatação explícita por `esp_littlefs_format("spiffs")` não foi executada e
+validada fisicamente; não trate esse resultado como prova do caminho de
+formatação. Depois, o ID foi retornado a `0` e o firmware normal foi recompilado
+e gravado. No boot normal, o monitor informou `storage state=1` (`FirstBoot`),
+seguido de conexão Wi-Fi e inicialização do servidor HTTP.
+
+Os builds oficiais ESP-IDF 5.5.2 para ESP32 e ESP32-C3 foram aprovados pela
+extensão oficial no VS Code após as implementações das Tarefas 3 e 4. Isso é
+validação de compilação; o resultado físico de montagem descrito acima pertence
+ao ESP32-C3. Não há confirmação física equivalente registrada para o
+ESP32-WROOM-32.

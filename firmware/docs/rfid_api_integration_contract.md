@@ -13,10 +13,30 @@ Contexto: firmware ESP-IDF 5.5.2, ESP32 clássico como alvo principal, ESP32-C3 
 A Tarefa 5 está em andamento. `GET /api/groups` e `GET /api/chrono-pies` já
 consultam snapshots reais do Permission Engine. `GET /api/users`,
 `GET /api/preferences` e `GET /api/logs` ainda usam providers mock e aguardam
-integração. `GET /api/device/status` continua retornando dados fixos; os
-indicadores de runtime disponíveis foram inspecionados, mas sua exposição à
-rota ainda não foi implementada. Os builds oficiais ESP-IDF 5.5.2 para ESP32 e
-ESP32-C3 foram aprovados na Tarefa 4.
+integração. `GET /api/device/status` expõe `wifiConnected`, `ipAddress`,
+`storageReady` e `httpServerStarted`. `ipAddress` fica vazio quando não há IP
+IPv4 atual. O `status` é `online` somente quando Wi-Fi, IP, storage e servidor
+HTTP estão disponíveis; caso contrário, é `offline`. Os builds oficiais ESP-IDF
+5.5.2 para ESP32 e ESP32-C3 foram aprovados pela extensão oficial no VS Code.
+Também houve teste funcional da rota, que retornou:
+
+```json
+{
+  "success": true,
+  "data": {
+    "device": "Prox-Lox",
+    "status": "online",
+    "wifiConnected": true,
+    "ipAddress": "192.168.0.101",
+    "storageReady": true,
+    "httpServerStarted": true
+  }
+}
+```
+
+A resposta funcional não é evidência de que o endpoint esteja autenticado. A
+rota continua sem autenticação, e sua classificação de acesso ainda precisa ser
+decidida.
 
 As decisões de autenticação RFID e sessão descritas neste documento são
 arquiteturais e aprovadas, mas não correspondem a código implementado. Nenhum

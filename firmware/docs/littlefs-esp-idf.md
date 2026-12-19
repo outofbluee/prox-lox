@@ -29,7 +29,7 @@ Os perfis mantêm tabelas distintas, ambas com tabela no offset `0x8000`:
 
 | Perfil | Flash configurada/confirmada | Tabela | Partição LittleFS |
 |---|---|---|---|
-| ESP32-WROOM-32 principal | 4 MB | `partitions_esp32.csv` | `spiffs`, data/LittleFS, `0x190000`–`0x1D0000` (256 KiB) |
+| ESP32-WROOM-32 principal | 4 MB configurados; flash física não confirmada aqui | `partitions_esp32.csv` | `spiffs`, data/LittleFS, `0x190000`–`0x1D0000` (256 KiB) |
 | ESP32-C3 Super Mini temporário | 4 MB, confirmada por `esptool.py flash_id` (XMC) | `partitions_esp32c3.csv` | `spiffs`, data/LittleFS, `0x190000`–`0x1D0000` (256 KiB) |
 
 As duas tabelas reservam `0x180000` para a aplicação `factory`, além de NVS e
@@ -47,15 +47,43 @@ antes do provisionamento explícito; a montagem normal não formata. A API REST
 não acessa LittleFS diretamente: os dados persistidos pertencem ao
 `StorageManager` e ao Permission Engine.
 
-## Validação ainda necessária
+## Validação registrada
 
-- Confirmar em hardware a montagem normal nos perfis ESP32 e ESP32-C3.
-- Em unidade de teste, confirmar provisionamento explícito e retorno a
-  `FirstBoot`, sem executar formatação fora do procedimento autorizado.
-- Usar a rotina temporária de persistência para gravar o conjunto demonstrativo,
-  reiniciar manualmente e verificar `Loaded`.
-- Confirmar que `Failed` bloqueia rede/API e que dados parciais ou inválidos não
-  são tratados como base vazia válida.
+Os builds oficiais ESP-IDF 5.5.2 para ESP32 e ESP32-C3 passaram pela extensão
+oficial no VS Code após as implementações das Tarefas 3 e 4. Essa aprovação é
+de compilação; os resultados físicos abaixo são da placa ESP32-C3, não do
+ESP32-WROOM-32.
 
-Não considere os builds aprovados na Tarefa 4 como substitutos desses testes
-físicos.
+No monitor serial do C3, a tabela de partições mostrou `spiffs` com subtipo
+LittleFS (`0x83`), offset `0x190000` e tamanho `0x40000`. No procedimento de
+provisionamento com ID `3`, foi observado:
+
+```text
+LittleFS mounted; no format performed (provision ID=3)
+```
+
+Portanto, esse boot montou a partição sem formatá-la; a chamada de formatação
+explícita não foi validada fisicamente. Depois de zerar o ID e gravar o firmware
+normal, o C3 informou `storage state=1` (`FirstBoot`), conectou-se ao Wi-Fi e
+iniciou o servidor HTTP.
+
+Na tentativa seguinte, a opção temporária de teste de persistência estava
+habilitada, mas o firmware encontrou `storage state=2` (`Loaded`) e ignorou a
+rotina. Mais tarde, com a opção desabilitada e o firmware normal recompilado e
+gravado, a reinicialização informou novamente `storage state=2`, conexão Wi-Fi
+e servidor HTTP iniciado. Isso confirma que o firmware normal carregou dados
+persistidos após reboot; não comprova que a rotina temporária tenha gravado esses
+dados naquela execução. O histórico da rotina está em
+[`littlefs-persistence-test.md`](littlefs-persistence-test.md).
+
+## Pendências físicas
+
+- Repetir as validações de montagem, estados e inicialização de rede/API no
+  ESP32-WROOM-32; não há confirmação física desse target registrada.
+- Testar explicitamente a formatação autorizada em unidade descartável. Até
+  agora a evidência do C3 confirma montagem sem formatação, não a formatação.
+- Exercitar em hardware os casos `Failed` (arquivos parciais/inválidos ou erro
+  de leitura) e confirmar o bloqueio de Wi-Fi/API.
+- Se necessário, executar a rotina temporária em uma unidade que esteja
+  realmente em `FirstBoot` para observar o log de gravação e read-back. Isso não
+  foi observado na tentativa registrada.

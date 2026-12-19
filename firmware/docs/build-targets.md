@@ -6,15 +6,16 @@ e para o ESP32-C3 temporário. A extensão ESP-IDF 2.3.0 lê os presets em
 
 ## Perfis
 
-| Perfil | Target | Configuração | Diretório de build | Flash |
+| Perfil | Target | Configuração | Diretório de build | Flash configurada |
 |---|---|---|---|---|
 | `proxlox-esp32` | ESP32 clássico / WROOM-32 | `sdkconfig.esp32` | `build/esp32` | 4 MB |
 | `proxlox-esp32c3` | ESP32-C3 Super Mini temporário | `sdkconfig.esp32c3` | `build/esp32c3` | 4 MB |
 
 Cada preset define explicitamente `IDF_TARGET`, `SDKCONFIG` e seu diretório de
 build. A flash física de 4 MB do ESP32-C3 foi confirmada por
-`esptool.py flash_id` (XMC). A capacidade de 4 MB do ESP32-WROOM-32 também está
-confirmada para a placa principal. O `sdkconfig.defaults` do projeto fornece
+`esptool.py flash_id` (XMC). Para o ESP32-WROOM-32, 4 MB é o valor configurado
+no perfil e adotado para o projeto; não há confirmação física equivalente da
+placa principal registrada aqui. O `sdkconfig.defaults` do projeto fornece
 `CONFIG_FREERTOS_HZ=1000` para ambos os perfis.
 
 Cada configuração seleciona sua própria tabela: `partitions_esp32.csv` ou
@@ -22,9 +23,12 @@ Cada configuração seleciona sua própria tabela: `partitions_esp32.csv` ou
 `phy_init`, `factory` de `0x180000` e `spiffs` LittleFS de `0x40000`. Preserve a
 seleção correspondente ao target; não reutilize a tabela do outro perfil.
 
-Os builds oficiais ESP-IDF 5.5.2 para ESP32 e ESP32-C3 foram aprovados na
-Tarefa 4. Essa validação comprova compilação para os dois targets, mas não
-substitui testes físicos dos fluxos de armazenamento, rede e API.
+Os builds oficiais ESP-IDF 5.5.2 para ESP32 e ESP32-C3 foram executados pela
+extensão oficial no VS Code e aprovados após as implementações das Tarefas 3 e
+4, incluindo a integração/provisionamento LittleFS e o adapter C. Isso comprova
+compilação para os dois targets, mas não funcionamento físico dos fluxos em
+ambas as placas. Os testes físicos descritos nos documentos LittleFS foram
+realizados no ESP32-C3; não há evidência equivalente para o WROOM-32.
 
 ## Selecionar e verificar um perfil
 
