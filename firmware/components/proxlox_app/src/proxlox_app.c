@@ -1,6 +1,7 @@
 #include "proxlox_app.h"
 
-#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_event.h"
@@ -10,6 +11,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "proxlox_api.h"
@@ -19,8 +21,10 @@
 static const char *TAG = "proxlox_app";
 static esp_event_handler_instance_t s_wifi_event_handler_instance;
 static esp_event_handler_instance_t s_ip_event_handler_instance;
-static atomic_bool s_storage_ready;
-static atomic_bool s_ip_ready;
+static portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_storage_ready;
+static bool s_wifi_connected;
+static bool s_ip_ready;
 static bool s_http_server_started;
 static bool s_storage_maintenance_started;
 static esp_ip4_addr_t s_station_ip;
@@ -83,15 +87,55 @@ static esp_err_t start_storage_maintenance(void)
     return ESP_OK;
 }
 
+static esp_err_t get_device_status_snapshot(
+    proxlox_device_status_snapshot_t *out_snapshot,
+    void *context)
+{
+    (void)context;
+    if (out_snapshot == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    bool wifi_connected;
+    bool storage_ready;
+    bool http_server_started;
+    bool ip_ready;
+    esp_ip4_addr_t station_ip;
+
+    portENTER_CRITICAL(&s_status_lock);
+    wifi_connected = s_wifi_connected;
+    storage_ready = s_storage_ready;
+    http_server_started = s_http_server_started;
+    ip_ready = s_ip_ready;
+    station_ip = s_station_ip;
+    portEXIT_CRITICAL(&s_status_lock);
+
+    memset(out_snapshot, 0, sizeof(*out_snapshot));
+    out_snapshot->wifi_connected = wifi_connected;
+    out_snapshot->storage_ready = storage_ready;
+    out_snapshot->http_server_started = http_server_started;
+    if (ip_ready && esp_ip4addr_ntoa(&station_ip, out_snapshot->ip_address,
+                                     (int)sizeof(out_snapshot->ip_address)) == NULL) {
+        return ESP_FAIL;
+    }
+
+    return ESP_OK;
+}
+
 static void start_api_if_ready(void)
 {
-    if (!atomic_load_explicit(&s_storage_ready, memory_order_acquire) ||
-        !atomic_load_explicit(&s_ip_ready, memory_order_acquire) ||
-        s_http_server_started) {
+    bool ready;
+    esp_ip4_addr_t station_ip;
+    portENTER_CRITICAL(&s_status_lock);
+    ready = s_storage_ready && s_wifi_connected && s_ip_ready &&
+            !s_http_server_started;
+    station_ip = s_station_ip;
+    portEXIT_CRITICAL(&s_status_lock);
+    if (!ready) {
         return;
     }
 
-    const esp_err_t err = proxlox_api_start();
+    const esp_err_t err = proxlox_api_start(get_device_status_snapshot, NULL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG,
                  "HTTP server failed to start: %s; REST API is unavailable",
@@ -99,9 +143,11 @@ static void start_api_if_ready(void)
         return;
     }
 
+    portENTER_CRITICAL(&s_status_lock);
     s_http_server_started = true;
+    portEXIT_CRITICAL(&s_status_lock);
     ESP_LOGI(TAG, "HTTP server started; REST API available at http://" IPSTR,
-             IP2STR(&s_station_ip));
+             IP2STR(&station_ip));
 }
 
 static void wifi_event_handler(void *arg,
@@ -119,12 +165,25 @@ static void wifi_event_handler(void *arg,
         return;
     }
 
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED) {
+        portENTER_CRITICAL(&s_status_lock);
+        s_wifi_connected = true;
+        portEXIT_CRITICAL(&s_status_lock);
+        return;
+    }
+
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *event = event_data;
         const int reason = event != NULL ? event->reason : -1;
         ESP_LOGW(TAG,
                  "Wi-Fi disconnected (reason=%d); API is unreachable until reconnection",
                  reason);
+
+        portENTER_CRITICAL(&s_status_lock);
+        s_wifi_connected = false;
+        s_ip_ready = false;
+        memset(&s_station_ip, 0, sizeof(s_station_ip));
+        portEXIT_CRITICAL(&s_status_lock);
 
         const esp_err_t err = esp_wifi_connect();
         if (err != ESP_OK) {
@@ -140,14 +199,31 @@ static void ip_event_handler(void *arg,
 {
     (void)arg;
 
-    if (event_base != IP_EVENT || event_id != IP_EVENT_STA_GOT_IP || event_data == NULL) {
+    if (event_base != IP_EVENT) {
+        return;
+    }
+
+    if (event_id == IP_EVENT_STA_LOST_IP) {
+        portENTER_CRITICAL(&s_status_lock);
+        s_ip_ready = false;
+        memset(&s_station_ip, 0, sizeof(s_station_ip));
+        portEXIT_CRITICAL(&s_status_lock);
+        ESP_LOGW(TAG, "Wi-Fi lost its IP address");
+        return;
+    }
+
+    if (event_id != IP_EVENT_STA_GOT_IP || event_data == NULL) {
         return;
     }
 
     const ip_event_got_ip_t *event = event_data;
-    s_station_ip = event->ip_info.ip;
-    atomic_store_explicit(&s_ip_ready, true, memory_order_release);
-    ESP_LOGI(TAG, "Wi-Fi connected; IP address: " IPSTR, IP2STR(&s_station_ip));
+    const esp_ip4_addr_t station_ip = event->ip_info.ip;
+    portENTER_CRITICAL(&s_status_lock);
+    s_wifi_connected = true;
+    s_station_ip = station_ip;
+    s_ip_ready = station_ip.addr != 0;
+    portEXIT_CRITICAL(&s_status_lock);
+    ESP_LOGI(TAG, "Wi-Fi connected; IP address: " IPSTR, IP2STR(&station_ip));
     start_api_if_ready();
 }
 
@@ -198,7 +274,7 @@ static esp_err_t start_wifi_station(void)
     }
 
     err = esp_event_handler_instance_register(IP_EVENT,
-                                              IP_EVENT_STA_GOT_IP,
+                                              ESP_EVENT_ANY_ID,
                                               ip_event_handler,
                                               NULL,
                                               &s_ip_event_handler_instance);
@@ -265,7 +341,9 @@ void proxlox_app_start(void)
                  (int)storage_state);
         return;
     }
-    atomic_store_explicit(&s_storage_ready, true, memory_order_release);
+    portENTER_CRITICAL(&s_status_lock);
+    s_storage_ready = true;
+    portEXIT_CRITICAL(&s_status_lock);
 
     ESP_LOGI(TAG, "Permission Engine initialized; storage state=%d", (int)storage_state);
 

@@ -10,15 +10,16 @@ Contexto: firmware ESP-IDF 5.5.2, ESP32 clássico como alvo principal, ESP32-C3 
 
 ## Progresso da integração API
 
-A Tarefa 5 está em andamento. `GET /api/groups` e `GET /api/chrono-pies` já
-consultam snapshots reais do Permission Engine. `GET /api/users`,
+A Tarefa 5 está em andamento. `GET /api/groups`, `GET /api/chrono-pies` e
+`GET /api/users` consultam snapshots reais do Permission Engine.
 `GET /api/preferences` e `GET /api/logs` ainda usam providers mock e aguardam
 integração. `GET /api/device/status` expõe `wifiConnected`, `ipAddress`,
 `storageReady` e `httpServerStarted`. `ipAddress` fica vazio quando não há IP
 IPv4 atual. O `status` é `online` somente quando Wi-Fi, IP, storage e servidor
 HTTP estão disponíveis; caso contrário, é `offline`. Os builds oficiais ESP-IDF
 5.5.2 para ESP32 e ESP32-C3 foram aprovados pela extensão oficial no VS Code.
-Também houve teste funcional da rota, que retornou:
+O teste funcional no C3 retornou uma resposta como a seguinte, com o endereço
+IP substituído por um valor de exemplo:
 
 ```json
 {
@@ -27,7 +28,7 @@ Também houve teste funcional da rota, que retornou:
     "device": "Prox-Lox",
     "status": "online",
     "wifiConnected": true,
-    "ipAddress": "192.168.0.101",
+    "ipAddress": "192.0.2.10",
     "storageReady": true,
     "httpServerStarted": true
   }
@@ -38,10 +39,30 @@ A resposta funcional não é evidência de que o endpoint esteja autenticado. A
 rota continua sem autenticação, e sua classificação de acesso ainda precisa ser
 decidida.
 
-As decisões de autenticação RFID e sessão descritas neste documento são
-arquiteturais e aprovadas, mas não correspondem a código implementado. Nenhum
-endpoint está autenticado atualmente; não se deve interpretar os dois endpoints
-de leitura integrados como protegidos por sessão.
+As decisões de autenticação RFID e sessão descritas neste documento foram
+aprovadas e ainda aguardam implementação. Atualmente, todos os endpoints estão
+sem autenticação.
+
+### Contrato temporário de credenciais em `GET /api/users`
+
+A rota retorna UUID, nome, situação e vínculos reais. Cada vínculo contém o
+grupo, o cargo, as permissões concedidas e negadas e a referência ao
+Chrono-Pie. O snapshot pode retornar `data.users: []` quando o Engine estiver
+pronto e a lista de usuários estiver vazia.
+
+| Campo | Significado |
+|---|---|
+| `credentials: null` | Informações indisponíveis. O firmware usa este valor enquanto o Engine não oferecer um modelo de credenciais. |
+| `credentials: []` | A fonte de credenciais confirmou que a lista está vazia. |
+| `credentials: [...]` | Lista disponível. O Web Panel segue aceitando o formato de credencial do mock. |
+
+O Web Panel distingue indisponibilidade de ausência confirmada na lista e nos
+detalhes. A busca por identificador usa apenas credenciais disponíveis. A
+regressão dos seis GET passou no C3, e o Chrome confirmou a apresentação de
+`credentials: null` para o usuário vindo do snapshot. O teste físico de
+Chrono-Pies cobriu a lista vazia. A serialização com dados preenchidos continua
+pendente. Os resultados do painel, incluindo o teste sem requisições externas,
+estão no [guia de hospedagem](web-panel-embedded.md).
 
 ## Decisões aprovadas
 
@@ -97,9 +118,14 @@ Para a chamada de autorização, `ChronoPoint` no Engine é composto por `valid`
 
 ## Proteção da API
 
-O handler HTTP obtém a identidade por uma etapa comum de validação da sessão: lê o bearer token, valida existência e expiração, e recebe o UUID associado. Os handlers encaminham esse UUID ao provider, que chama a operação autorizada adequada do adapter. `httpd_req_t` não contém hoje uma identidade de sessão configurada, e as rotas são registradas com `user_ctx = NULL`.
+No fluxo planejado, o handler HTTP obtém o UUID associado após validar o bearer token e sua expiração. Os handlers encaminham o UUID ao provider, que chama a operação autorizada adequada do adapter. Hoje, as requisições ainda não têm identidade de sessão configurada. A rota de status usa `user_ctx` para o callback de snapshot do dispositivo.
 
-As consultas de preferências e logs já possuem funções C autorizadas que recebem `actor_uuid` e contexto temporal. As leituras de grupos, Chrono-Pies e usuários usam snapshots sem ator e sem autorização por operação. A proteção dessas rotas deve, no mínimo, exigir sessão válida na API. O grupo ainda precisa decidir se a permissão será revalidada no Engine a cada request, especialmente depois de suspensão, alteração de grupo ou revogação de `system.configure` enquanto a sessão continua ativa.
+As consultas de preferências e logs já possuem funções C autorizadas que recebem `actor_uuid` e contexto temporal. As leituras de grupos, Chrono-Pies e usuários usam snapshots sem ator e sem autorização por operação. A proteção dessas rotas deve, no mínimo, exigir sessão válida na API. O grupo ainda precisa decidir como revalidar a autorização administrativa no Engine durante uma sessão ativa, especialmente depois de suspensão, alteração de grupo ou revogação de `system.configure`.
+
+Na etapa acadêmica atual, `GET /api/users` disponibiliza dados reais sem
+autenticação e sem verificação de `users.view`. A etapa de proteção deve exigir
+sessão administrativa válida, obter o ator da sessão e verificar
+`users.view` no Permission Engine antes de retornar a listagem.
 
 As rotas administrativas existentes são `GET /api/users`, `/api/groups`, `/api/chrono-pies`, `/api/preferences` e `/api/logs`. A classificação de `/api/device/status` como pública ou protegida ainda precisa ser decidida. Hoje todos os handlers estão sem autenticação.
 

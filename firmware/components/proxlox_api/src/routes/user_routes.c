@@ -1,20 +1,31 @@
 #include "user_routes.h"
 
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+
 #include "../users/user_data_provider.h"
 #include "esp_log.h"
 
 static const char *TAG = "proxlox_users";
 
-static esp_err_t send_internal_server_error(httpd_req_t *request)
+static esp_err_t send_provider_error(httpd_req_t *request, esp_err_t cause)
 {
-    static const char response[] =
-        "{\"success\":false,\"data\":null,\"error\":{"
-        "\"code\":\"INTERNAL_SERVER_ERROR\","
-        "\"message\":\"Internal server error\"}}";
+    const bool engine_not_ready = cause == ESP_ERR_INVALID_STATE;
+    const char *status = engine_not_ready ? "503 Service Unavailable"
+                                          : "500 Internal Server Error";
+    const char *response = engine_not_ready
+        ? "{\"success\":false,\"data\":null,\"error\":{"
+          "\"code\":\"ENGINE_NOT_INITIALIZED\","
+          "\"message\":\"Permission Engine is not initialized\"}}"
+        : "{\"success\":false,\"data\":null,\"error\":{"
+          "\"code\":\"INTERNAL_SERVER_ERROR\","
+          "\"message\":\"Internal server error\"}}";
 
-    esp_err_t err = httpd_resp_set_status(request, "500 Internal Server Error");
+    esp_err_t err = httpd_resp_set_status(request, status);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to set internal server error status: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Failed to set error response status: %s", esp_err_to_name(err));
         return err;
     }
 
@@ -26,7 +37,7 @@ static esp_err_t send_internal_server_error(httpd_req_t *request)
 
     err = httpd_resp_sendstr(request, response);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to send internal server error response: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Failed to send error response: %s", esp_err_to_name(err));
     }
 
     return err;
@@ -34,25 +45,42 @@ static esp_err_t send_internal_server_error(httpd_req_t *request)
 
 static esp_err_t users_handler(httpd_req_t *request)
 {
-    const char *response = user_data_provider_get_users_json();
-    if (response == NULL) {
-        ESP_LOGE(TAG, "User data provider returned no response");
-        return send_internal_server_error(request);
+    char *response = NULL;
+    size_t response_length = 0;
+    esp_err_t err = user_data_provider_get_users_json(&response, &response_length);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "User data provider failed: %s", esp_err_to_name(err));
+        return send_provider_error(request, err);
     }
 
-    esp_err_t err = httpd_resp_set_status(request, "200 OK");
+#ifdef SSIZE_MAX
+    const size_t max_response_length = (size_t)SSIZE_MAX;
+#else
+    /* ESP-IDF targets used here define ssize_t with the width of size_t. */
+    const size_t max_response_length = SIZE_MAX >> 1U;
+#endif
+    if (response_length > max_response_length) {
+        ESP_LOGE(TAG, "Users JSON response exceeds httpd_resp_send length range");
+        free(response);
+        return send_provider_error(request, ESP_ERR_INVALID_SIZE);
+    }
+
+    err = httpd_resp_set_status(request, "200 OK");
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set success response status: %s", esp_err_to_name(err));
-        return send_internal_server_error(request);
+        free(response);
+        return err;
     }
 
     err = httpd_resp_set_type(request, "application/json");
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set success response content type: %s", esp_err_to_name(err));
-        return send_internal_server_error(request);
+        free(response);
+        return err;
     }
 
-    err = httpd_resp_sendstr(request, response);
+    err = httpd_resp_send(request, response, (ssize_t)response_length);
+    free(response);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to send users response: %s", esp_err_to_name(err));
     }

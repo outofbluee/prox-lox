@@ -256,6 +256,18 @@ function setDashboardIndicator(selector, text, state, errorMessage = "") {
   }
 }
 
+function hasValidUserCredentials(credentials) {
+  return credentials === null || (Array.isArray(credentials) && credentials.every(credential =>
+    credential &&
+    typeof credential.id === "string" &&
+    typeof credential.type === "string" &&
+    typeof credential.identifier === "string" &&
+    typeof credential.status === "string" &&
+    (credential.expires_at === null || typeof credential.expires_at === "string") &&
+    Object.prototype.hasOwnProperty.call(credential, "expires_at")
+  ));
+}
+
 function getUsersData() {
   if (!usersDataPromise) {
     usersDataPromise = Promise.resolve()
@@ -280,16 +292,7 @@ function getUsersData() {
             group.permission_overrides.deny.every(permission => typeof permission === "string") &&
             (group.chrono_pie === null || typeof group.chrono_pie === "string")
           ) ||
-          !Array.isArray(user.credentials) ||
-          !user.credentials.every(credential =>
-            credential &&
-            typeof credential.id === "string" &&
-            typeof credential.type === "string" &&
-            typeof credential.identifier === "string" &&
-            typeof credential.status === "string" &&
-            (credential.expires_at === null || typeof credential.expires_at === "string") &&
-            Object.prototype.hasOwnProperty.call(credential, "expires_at")
-          )
+          !hasValidUserCredentials(user.credentials)
         )) {
           throw new Error("A API retornou uma lista de usuários inválida.");
         }
@@ -832,10 +835,12 @@ function createUserDetails(user) {
   credentialsHeading.textContent = "Credenciais";
   credentialsSection.append(credentialsHeading);
 
-  if (user.credentials.length === 0) {
+  if (user.credentials === null) {
+    appendDetailField(credentialsSection, "Credenciais", "Indisponíveis nesta versão.");
+  } else if (user.credentials.length === 0) {
     appendDetailField(credentialsSection, "Credenciais", "Nenhuma cadastrada.");
   }
-  user.credentials.forEach(credential => {
+  for (const credential of user.credentials ?? []) {
     const credentialSection = document.createElement("section");
     credentialSection.className = "user-association";
     const heading = document.createElement("h5");
@@ -853,7 +858,7 @@ function createUserDetails(user) {
       credential.expires_at === null ? "null" : credential.expires_at
     );
     credentialsSection.append(credentialSection);
-  });
+  }
   identityColumn.append(credentialsSection);
 
   const groupsSection = document.createElement("section");
@@ -947,6 +952,9 @@ function getUserGroupSummary(user) {
 }
 
 function getUserCredentialSummary(user) {
+  if (user.credentials === null) {
+    return "Credenciais indisponíveis";
+  }
   if (user.credentials.length === 0) {
     return "Sem credenciais";
   }
@@ -1057,7 +1065,7 @@ function renderFilteredUsers() {
   const groupId = pageContent.querySelector("#user-group-filter").value;
   const filteredUsers = usersPageData.users.filter(user => {
     const matchesSearch = user.name.toLocaleLowerCase().includes(search) ||
-      user.credentials.some(credential =>
+      user.credentials?.some(credential =>
         credential.identifier.toLocaleLowerCase().includes(search)
       );
     const matchesStatus = status === "" || user.status === status;

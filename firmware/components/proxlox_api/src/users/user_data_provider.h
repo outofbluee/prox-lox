@@ -1,7 +1,12 @@
 #pragma once
 
+#include <stddef.h>
+
+#include "esp_err.h"
+
 /**
- * Returns the mock users JSON as a static string whose lifetime does not
- * depend on the caller.
+ * On success, returns the complete JSON and its byte length excluding the NUL.
+ * The caller releases *out_json with free(). If both output arguments are
+ * supplied, a failure leaves them set to NULL and zero.
  */
-const char *user_data_provider_get_users_json(void);
+esp_err_t user_data_provider_get_users_json(char **out_json, size_t *out_length);

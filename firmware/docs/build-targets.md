@@ -30,6 +30,14 @@ compilação para os dois targets, mas não funcionamento físico dos fluxos em
 ambas as placas. Os testes físicos descritos nos documentos LittleFS foram
 realizados no ESP32-C3; não há evidência equivalente para o WROOM-32.
 
+Com o Web Panel embarcado, os builds oficiais ESP-IDF 5.5.2 também passaram
+nos dois perfis. O ESP32-C3 foi gravado e validado em placa. A imagem do
+WROOM-32 foi gerada com SSID vazio e tem 288.448 bytes. O mapa de link e a
+imagem mostram que Wi-Fi, HTTP e os recursos do painel ficaram fora do binário
+final. A ocupação da imagem completa e o teste em placa continuam pendentes
+nesse perfil. O [guia de hospedagem](web-panel-embedded.md) traz as medidas e
+os resultados HTTP do C3.
+
 ## Selecionar e verificar um perfil
 
 1. Na extensão ESP-IDF, use **ESP-IDF: Select Project Configuration** e escolha

@@ -13,9 +13,9 @@ componentes do firmware.
 | 2 | Concluída | Concluída conforme o plano; o escopo detalhado não está registrado nos documentos disponíveis. |
 | 3 | Concluída | Integração e inicialização segura do armazenamento LittleFS; provisionamento explícito e ciclo de manutenção documentados. |
 | 4 | Concluída | Adapter C ampliado com snapshots de dados e wrappers de operações autorizadas do Permission Engine. Builds oficiais ESP-IDF 5.5.2 aprovados para ESP32 e ESP32-C3. |
-| 5 | Em andamento | Integrar os endpoints de leitura aos dados reais. `/api/groups` e `/api/chrono-pies` já estão integrados. |
-| 6 | Pendente | Não iniciada. |
-| 7 | Pendente | Não iniciada. |
+| 5 | Em andamento | Integrar os endpoints de leitura aos dados reais. `/api/groups`, `/api/chrono-pies` e `/api/users` já consultam o Engine. |
+| 6 | Pendente | As oito vagas de handlers HTTP estão ocupadas. Rever a capacidade ao adicionar rotas. |
+| 7 | Parcialmente antecipada | Hospedagem do Web Panel implementada e validada no ESP32-C3. Validação física no WROOM-32 pendente. |
 
 Os escopos detalhados das tarefas 1 e 2 e a divisão final das tarefas 6 e 7 não
 estão registrados nos documentos de acompanhamento disponíveis. As linhas
@@ -26,11 +26,11 @@ acima não atribuem funcionalidades adicionais a essas etapas.
 | Endpoint | Estado atual |
 |---|---|
 | `GET /api/groups` | Integrado ao snapshot do Permission Engine. |
-| `GET /api/chrono-pies` | Integrado ao snapshot do Permission Engine. |
-| `GET /api/users` | Pendente; ainda utiliza provider mock. |
+| `GET /api/chrono-pies` | Integrado ao snapshot do Permission Engine. Lista vazia validada no C3. A serialização com dados preenchidos ainda precisa de teste físico. |
+| `GET /api/users` | Dados reais do snapshot e apresentação de `credentials: null` validados no painel do C3. Sessão e autorização por `users.view` ficam para uma etapa posterior. |
 | `GET /api/preferences` | Pendente; ainda utiliza provider mock. |
 | `GET /api/logs` | Pendente; ainda utiliza provider mock. |
-| `GET /api/device/status` | Pendente; resposta continua fixa. A inspeção dos indicadores de runtime foi feita, mas a implementação não começou. |
+| `GET /api/device/status` | Implementado com snapshot de Wi-Fi, IP, prontidão do storage e servidor HTTP. `online` exige os quatro indicadores disponíveis; caso contrário, retorna `offline`. |
 
 As leituras restantes precisam preservar os contratos JSON usados pelo frontend e
 respeitar os limites de autorização do Engine. A autenticação por RFID e sessões
@@ -50,12 +50,24 @@ em RAM, com expiração após 15 minutos de inatividade. O token deve ser aleat�
 imprevisível, independente do UUID e enviado pelo frontend como Bearer. O UUID
 do ator deve vir da sessão validada, nunca de um campo enviado pelo navegador.
 
+## Web Panel embarcado
+
+O servidor HTTP do firmware serve o painel em `/` e seus recursos em
+`/assets/`. O navegador consulta `/api` na mesma origem. Esta parte da Tarefa
+7 foi antecipada para permitir a validação das APIs das Tarefas 5 e 6.
+No C3, a regressão dos seis endpoints passou. O painel funcionou no Chrome
+automatizado com cache desabilitado e requisições externas bloqueadas.
+Consulte o [guia de hospedagem](docs/web-panel-embedded.md) para atualizar os
+recursos, usar o mock externo e validar o painel nas placas.
+
 ## Perfis e compilação
 
 Os perfis independentes e o procedimento para alterná-los estão em
 [`docs/build-targets.md`](docs/build-targets.md). Os builds oficiais ESP-IDF
-5.5.2 para ambos os targets foram aprovados durante a Tarefa 4. A validação de
-build não comprova por si só o funcionamento físico de todos os fluxos.
+5.5.2 passaram nos dois perfis após a integração do painel. O binário completo
+do C3 foi gravado e validado na placa. A imagem atual do WROOM-32 foi gerada
+com SSID vazio. A medição do firmware completo e o teste físico nesse perfil
+permanecem pendentes.
 
 Os documentos do LittleFS estão em [`docs/`](docs/):
 
