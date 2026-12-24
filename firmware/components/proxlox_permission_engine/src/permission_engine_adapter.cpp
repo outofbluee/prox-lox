@@ -729,6 +729,46 @@ proxlox_permission_engine_tick_storage(uint32_t nowMs, uint32_t freeHeapBytes)
 }
 
 extern "C" proxlox_permission_engine_status_t
+proxlox_permission_engine_get_public_preferences(
+    bool *outWebConnection,
+    char *outCurrentMode,
+    size_t currentModeCapacity)
+{
+    if (outWebConnection == nullptr || outCurrentMode == nullptr) {
+        return PROXLOX_PERMISSION_ENGINE_ERR_INVALID_ARGUMENT;
+    }
+
+    const SemaphoreHandle_t mutex = initializationMutex();
+    if (mutex == nullptr) {
+        return PROXLOX_PERMISSION_ENGINE_ERR_MUTEX_CREATE;
+    }
+    MutexGuard lock(mutex);
+    if (!lock.isLocked()) {
+        return PROXLOX_PERMISSION_ENGINE_ERR_MUTEX_LOCK;
+    }
+    if (!engineInitialized.load(std::memory_order_acquire) || engineInstance == nullptr) {
+        return PROXLOX_PERMISSION_ENGINE_ERR_NOT_INITIALIZED;
+    }
+    const auto state = engineInstance->storageInitializationState();
+    if (state != proxlox::StorageInitializationState::FirstBoot &&
+        state != proxlox::StorageInitializationState::Loaded) {
+        return PROXLOX_PERMISSION_ENGINE_ERR_STORAGE_INIT;
+    }
+
+    const auto& storedMode = engineInstance->currentMode();
+    const char *mode = storedMode.isEmpty() ? "" : storedMode.c_str();
+    if (mode == nullptr) {
+        return PROXLOX_PERMISSION_ENGINE_ERR_INTERNAL;
+    }
+    if (!textFits(mode, outCurrentMode, currentModeCapacity)) {
+        return PROXLOX_PERMISSION_ENGINE_ERR_BUFFER_TOO_SMALL;
+    }
+    copyText(mode, outCurrentMode);
+    *outWebConnection = engineInstance->isWebConnectionEnabled();
+    return PROXLOX_PERMISSION_ENGINE_OK;
+}
+
+extern "C" proxlox_permission_engine_status_t
 proxlox_permission_engine_get_preferences_authorized(
     const char *actorUuid,
     proxlox_permission_engine_chrono_point_t now,

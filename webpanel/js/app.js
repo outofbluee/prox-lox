@@ -150,79 +150,23 @@ const logEventLabels = new Map([
   ["door_open", "Porta aberta"],
   ["door_lock", "Porta trancada"],
   ["config_access", "Acesso à configuração"],
-  ["api_action", "Ação pela API"]
+  ["api_action", "Ação pela API"],
+  ["AUTH_GRANTED", "Autorização concedida"],
+  ["AUTH_DENIED", "Autorização recusada"],
+  ["LOGS_ACCESSED", "Consulta ao histórico"]
 ]);
+const logsUnavailableMessage = "O histórico estará disponível após a integração da autenticação administrativa.";
 const preferenceModeLabels = new Map([
   ["peace_mode", "Livre acesso"],
   ["lock_mode", "Modo de bloqueio"],
   ["custom", "Personalizado"]
 ]);
 
-const accesses = [
-  { id: "access-1", timestamp: "2026-11-30T14:05:00", userId: "user-1", credentialIdentifier: "NFT-001", credentialType: "NFT", result: "Autorizado" },
-  { id: "access-2", timestamp: "2026-11-30T13:42:00", userId: "user-2", credentialIdentifier: "RFID-042", credentialType: "RFID", result: "Autorizado" },
-  { id: "access-3", timestamp: "2026-11-30T13:20:00", userId: null, credentialIdentifier: "RFID-UNKNOWN-7", credentialType: "RFID", result: "Negado" },
-  { id: "access-4", timestamp: "2026-11-29T18:12:00", userId: "user-3", credentialIdentifier: "NFT-003", credentialType: "NFT", result: "Negado" }
-];
-
-function getOrderedAccesses() {
-  return [...accesses].sort((first, second) =>
-    new Date(second.timestamp) - new Date(first.timestamp)
-  );
-}
-
 function appendAccessCell(row, value) {
   const cell = document.createElement("td");
   cell.textContent = value;
   row.append(cell);
   return cell;
-}
-
-function renderAccessRows(tbody, view = "dashboard") {
-  tbody.replaceChildren();
-  const orderedAccesses = getOrderedAccesses();
-
-  if (orderedAccesses.length === 0 && view === "history") {
-    const row = document.createElement("tr");
-    const cell = appendAccessCell(row, "Nenhum registro de acesso encontrado.");
-    cell.colSpan = 6;
-    cell.className = "text-center text-secondary py-4";
-    tbody.append(row);
-    return;
-  }
-
-  orderedAccesses.forEach(access => {
-    const row = document.createElement("tr");
-    const user = users.find(item => item.id === access.userId);
-    const userLabel = user?.name ?? "Credencial desconhecida";
-    const accessDate = new Date(access.timestamp);
-    const date = accessDate.toLocaleDateString("pt-BR");
-    const time = accessDate.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-    const resultCell = (value) => {
-      const cell = document.createElement("td");
-      const badge = document.createElement("span");
-      badge.className = `badge ${access.result === "Autorizado" ? "bg-success-lt" : "bg-danger-lt"}`;
-      badge.textContent = value;
-      cell.append(badge);
-      return cell;
-    };
-
-    if (view === "history") {
-      appendAccessCell(row, date);
-      appendAccessCell(row, time);
-      appendAccessCell(row, userLabel);
-      appendAccessCell(row, access.credentialIdentifier ?? "—");
-      appendAccessCell(row, access.credentialType ?? "—");
-      row.append(resultCell(access.result));
-    } else {
-      appendAccessCell(row, userLabel);
-      appendAccessCell(row, time);
-      appendAccessCell(row, access.credentialType ?? "—");
-      row.append(resultCell(access.result));
-    }
-
-    tbody.append(row);
-  });
 }
 
 // Tela Dashboard
@@ -318,24 +262,36 @@ function getLogsData() {
           !log ||
           typeof log !== "object" ||
           Array.isArray(log) ||
-          typeof log.id !== "string" ||
-          log.id.trim() === "" ||
-          typeof log.timestamp !== "string" ||
+          !hasOptionalString(log, "id") ||
+          (log.id !== null && log.id.trim() === "") ||
+          !hasOptionalString(log, "timestamp") ||
           typeof log.event !== "string" ||
           log.event.trim() === "" ||
           !hasOptionalString(log, "user_id") ||
           !hasOptionalString(log, "credential_type") ||
-          !hasOptionalString(log, "source_ipv4")
+          !hasOptionalString(log, "source_ipv4") ||
+          (log.source_ipv4 !== null && !isLogIpv4(log.source_ipv4))
         )) {
           throw new Error("A API retornou uma lista de registros inválida.");
         }
 
         return { success: true, data };
       })
-      .catch(error => ({ success: false, error }));
+      .catch(error => ({
+        success: false,
+        unavailable: error?.status === 503 && error.code === "LOGS_AUTHENTICATION_UNAVAILABLE",
+        error
+      }));
   }
 
   return logsDataPromise;
+}
+
+function isLogIpv4(address) {
+  const parts = address.split(".");
+  return parts.length === 4 && parts.every(part =>
+    part.trim() === part && /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255
+  );
 }
 
 function getPreferencesData() {
@@ -349,8 +305,10 @@ function getPreferencesData() {
             typeof preferences !== "object" ||
             Array.isArray(preferences) ||
             typeof preferences.s_web_connection !== "boolean" ||
-            typeof preferences.network_ssid !== "string" ||
-            typeof preferences.network_password_configured !== "boolean" ||
+            (preferences.network_ssid !== null &&
+              typeof preferences.network_ssid !== "string") ||
+            (preferences.network_password_configured !== null &&
+              typeof preferences.network_password_configured !== "boolean") ||
             typeof preferences.current_mode !== "string") {
           throw new Error("A API retornou preferências inválidas.");
         }
@@ -507,6 +465,42 @@ function loadDashboardData() {
   });
 }
 
+async function loadDashboardLogs() {
+  const selector = "[data-dashboard-logs]";
+  const tableBody = pageContent.querySelector(selector);
+  const result = await getLogsData();
+  if (pageContent.querySelector(selector) !== tableBody) {
+    return;
+  }
+  if (!result.success || result.data.logs.length === 0) {
+    const row = document.createElement("tr");
+    const message = result.unavailable ? logsUnavailableMessage
+      : result.success ? "Nenhum registro encontrado."
+      : "Não foi possível carregar os registros recentes.";
+    const cell = appendAccessCell(row, message);
+    cell.colSpan = 3;
+    tableBody.replaceChildren(row);
+    return;
+  }
+
+  const usersResult = await getUsersData();
+  if (pageContent.querySelector(selector) !== tableBody) {
+    return;
+  }
+  const usersById = usersResult.success
+    ? new Map(usersResult.data.users.map(user => [user.id, user]))
+    : new Map();
+  const rows = getOrderedLogEntries(result.data.logs, usersById).slice(0, 5)
+    .map(({ log, timestamp, actorLabel }) => {
+      const row = document.createElement("tr");
+      appendAccessCell(row, actorLabel);
+      appendAccessCell(row, timestamp.display);
+      appendAccessCell(row, getHistoryEventLabel(log.event));
+      return row;
+    });
+  tableBody.replaceChildren(...rows);
+}
+
 function renderDashboard() {
   return `
     <div class="page-heading">
@@ -536,32 +530,24 @@ function renderDashboard() {
         </div>
       </div>
 
-      <div class="col-sm-6 col-xl-4">
-        <div class="card">
-          <div class="card-body">
-            <div class="subheader">Acessos registrados hoje</div>
-            <div class="h1 mb-0">28</div>
-          </div>
-        </div>
-      </div>
-
       <div class="col-12">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Acessos recentes</h3>
+            <h3 class="card-title">Registros recentes</h3>
           </div>
 
           <div class="table-responsive">
             <table class="table table-vcenter card-table">
               <thead>
                 <tr>
-                  <th>Usuário</th>
-                  <th>Horário</th>
-                  <th>Método</th>
-                  <th>Resultado</th>
+                  <th>Ator</th>
+                  <th>Data e horário</th>
+                  <th>Evento</th>
                 </tr>
               </thead>
-              <tbody data-access-table="dashboard"></tbody>
+              <tbody data-dashboard-logs aria-live="polite">
+                <tr><td colspan="3">Carregando registros...</td></tr>
+              </tbody>
             </table>
           </div>
         </div>
@@ -2079,9 +2065,9 @@ function renderPreferences() {
   return `
     <section id="preferences-page">
       <div class="page-heading">
-        <h2 class="page-title">Preferências</h2>
+        <h2 class="page-title">Preferências armazenadas</h2>
         <p class="page-description">
-          Consulte as preferências de conectividade e o modo informado pelo dispositivo.
+          Consulte a configuração registrada no Permission Engine.
         </p>
       </div>
 
@@ -2096,7 +2082,7 @@ function renderPreferences() {
             <div class="card-body">
               <dl class="preferences-fields">
                 <div class="preferences-field">
-                  <dt>Uso de Wi-Fi e acesso à API local</dt>
+                  <dt>Preferência de conexão web</dt>
                   <dd>
                     <span class="preferences-value" data-preference-value="s_web_connection" data-state="loading" aria-live="polite">Carregando...</span>
                   </dd>
@@ -2115,7 +2101,7 @@ function renderPreferences() {
                 </div>
               </dl>
               <p class="preferences-note">
-                O indicador de Wi-Fi representa a configuração de uso da rede, não confirma uma conexão ativa.
+                O firmware usa uma configuração de Wi-Fi separada na inicialização.
               </p>
             </div>
           </section>
@@ -2189,9 +2175,8 @@ function showPreferencesLoadError(error) {
 }
 
 function renderPreferencesData(preferences) {
-  const ssid = preferences.network_ssid.trim() === ""
-    ? "Não informado"
-    : preferences.network_ssid;
+  const ssid = preferences.network_ssid;
+  const passwordConfigured = preferences.network_password_configured;
   const mode = preferenceModeLabels.get(preferences.current_mode) ??
     (preferences.current_mode.trim() === "" ? "Não informado" : preferences.current_mode);
 
@@ -2203,13 +2188,21 @@ function renderPreferencesData(preferences) {
     "success",
     preferences.s_web_connection ? "bg-success-lt" : "bg-secondary-lt"
   );
-  setPreferencesValue("network_ssid", ssid, "success");
-  setPreferencesValue(
-    "network_password_configured",
-    preferences.network_password_configured ? "Configurada" : "Não configurada",
-    "success",
-    preferences.network_password_configured ? "bg-success-lt" : "bg-secondary-lt"
-  );
+  if (ssid === null) {
+    setPreferencesValue("network_ssid", "Indisponível", "unavailable");
+  } else {
+    setPreferencesValue("network_ssid", ssid.trim() === "" ? "Não informado" : ssid, "success");
+  }
+  if (passwordConfigured === null) {
+    setPreferencesValue("network_password_configured", "Indisponível", "unavailable");
+  } else {
+    setPreferencesValue(
+      "network_password_configured",
+      passwordConfigured ? "Configurada" : "Não configurada",
+      "success",
+      passwordConfigured ? "bg-success-lt" : "bg-secondary-lt"
+    );
+  }
   setPreferencesValue("current_mode", mode, "success", "bg-blue-lt");
 }
 
@@ -2322,6 +2315,9 @@ function renderHistory() {
 }
 
 function getHistoryTimestampInfo(timestamp) {
+  if (timestamp === null) {
+    return { display: "Data indisponível", dateValue: null, sortValue: null, valid: false };
+  }
   const match = timestamp.match(
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?$/i
   );
@@ -2428,20 +2424,15 @@ function populateHistoryEventFilter() {
   filter.disabled = historyPageData.logsStatus !== "success" || events.length === 0;
 }
 
-function getFilteredHistoryEntries() {
-  const search = pageContent.querySelector("#history-search").value.trim().toLocaleLowerCase();
-  const selectedEvent = pageContent.querySelector("#history-event-filter").value;
-  const startDate = pageContent.querySelector("#history-date-from").value;
-  const endDate = pageContent.querySelector("#history-date-to").value;
-
-  return historyPageData.logs
+function getOrderedLogEntries(logs, usersById) {
+  return logs
     .map((log, index) => ({
       log,
       index,
       timestamp: getHistoryTimestampInfo(log.timestamp),
-      userName: typeof log.user_id === "string"
-        ? historyPageData.usersById.get(log.user_id)?.name ?? null
-        : null
+      actorLabel: log.user_id === null ? "Não informado"
+        : log.user_id === "system" ? "Sistema"
+        : usersById.get(log.user_id)?.name ?? log.user_id
     }))
     .sort((first, second) => {
       if (first.timestamp.sortValue === null && second.timestamp.sortValue === null) {
@@ -2454,7 +2445,16 @@ function getFilteredHistoryEntries() {
         return -1;
       }
       return second.timestamp.sortValue - first.timestamp.sortValue || first.index - second.index;
-    })
+    });
+}
+
+function getFilteredHistoryEntries() {
+  const search = pageContent.querySelector("#history-search").value.trim().toLocaleLowerCase();
+  const selectedEvent = pageContent.querySelector("#history-event-filter").value;
+  const startDate = pageContent.querySelector("#history-date-from").value;
+  const endDate = pageContent.querySelector("#history-date-to").value;
+
+  return getOrderedLogEntries(historyPageData.logs, historyPageData.usersById)
     .filter(entry => {
       if (selectedEvent && entry.log.event !== selectedEvent) {
         return false;
@@ -2475,7 +2475,7 @@ function getFilteredHistoryEntries() {
       }
 
       const searchableText = [
-        entry.userName,
+        entry.log.user_id !== null ? entry.actorLabel : null,
         entry.log.user_id,
         entry.log.event,
         getHistoryEventLabel(entry.log.event)
@@ -2552,12 +2552,14 @@ function renderHistoryRows() {
     return;
   }
 
-  const rows = entries.map(({ log, timestamp }) => {
+  const rows = entries.map(({ log, timestamp, actorLabel }) => {
     const row = document.createElement("tr");
-    row.dataset.logId = log.id;
+    if (log.id !== null) {
+      row.dataset.logId = log.id;
+    }
 
     const timestampCell = appendAccessCell(row, timestamp.display);
-    if (!timestamp.valid) {
+    if (log.timestamp !== null && !timestamp.valid) {
       timestampCell.className = "text-warning";
       timestampCell.title = log.timestamp;
     }
@@ -2570,12 +2572,7 @@ function renderHistoryRows() {
     eventCell.append(eventBadge);
     row.append(eventCell);
 
-    appendAccessCell(
-      row,
-      log.user_id === null
-        ? "Não informado"
-        : historyPageData.usersById.get(log.user_id)?.name ?? log.user_id
-    );
+    appendAccessCell(row, actorLabel);
     appendAccessCell(
       row,
       log.credential_type === null
@@ -2614,32 +2611,35 @@ function setHistoryLoadingState() {
   setHistoryFiltersDisabled(true);
 }
 
-function showHistoryLoadError(error) {
+function showHistoryLoadError(error, unavailable) {
   const total = pageContent.querySelector("[data-history-total]");
   const eventCounts = pageContent.querySelector("#history-event-counts");
   const feedback = pageContent.querySelector("#history-feedback");
   const tableBody = pageContent.querySelector("#history-table-body");
   const resultCount = pageContent.querySelector("[data-history-result-count]");
   const message = error instanceof Error ? error.message : "Erro desconhecido.";
-  const retryButton = document.createElement("button");
-
   total.textContent = "Indisponível";
-  total.dataset.state = "error";
+  total.dataset.state = unavailable ? "unavailable" : "error";
   total.setAttribute("aria-busy", "false");
   eventCounts.textContent = "Indisponível";
   eventCounts.className = "history-event-counts text-secondary";
-  feedback.replaceChildren(
-    document.createTextNode(`Não foi possível carregar o histórico. ${message} `)
-  );
-  retryButton.type = "button";
-  retryButton.className = "btn btn-outline-danger btn-sm";
-  retryButton.dataset.action = "retry-history-list";
-  retryButton.textContent = "Tentar novamente";
-  feedback.append(retryButton);
+  feedback.classList.toggle("alert-danger", !unavailable);
+  feedback.classList.toggle("alert-info", unavailable);
+  feedback.textContent = unavailable
+    ? logsUnavailableMessage
+    : `Não foi possível carregar o histórico. ${message} `;
+  if (!unavailable) {
+    const retryButton = document.createElement("button");
+    retryButton.type = "button";
+    retryButton.className = "btn btn-outline-danger btn-sm";
+    retryButton.dataset.action = "retry-history-list";
+    retryButton.textContent = "Tentar novamente";
+    feedback.append(retryButton);
+  }
   feedback.hidden = false;
   resultCount.textContent = "Registros indisponíveis";
   tableBody.setAttribute("aria-busy", "false");
-  showHistoryTableMessage("O histórico está indisponível.", true);
+  showHistoryTableMessage("O histórico está indisponível.", !unavailable);
   setHistoryFiltersDisabled(true);
 }
 
@@ -2679,19 +2679,19 @@ function loadHistoryPage(retry = false) {
     }
 
     if (!result.success) {
-      historyPageData.logsStatus = "error";
-      showHistoryLoadError(result.error);
+      historyPageData.logsStatus = result.unavailable ? "unavailable" : "error";
+      showHistoryLoadError(result.error, result.unavailable);
       return;
     }
 
     historyPageData.logs = result.data.logs;
     historyPageData.logsStatus = "success";
-    populateHistoryEventFilter();
     setHistoryFiltersDisabled(false);
+    populateHistoryEventFilter();
     pageContent.querySelector("#history-feedback").hidden = true;
     renderHistoryRows();
 
-    if (!historyPageData.logs.some(log => typeof log.user_id === "string")) {
+    if (!historyPageData.logs.some(log => log.user_id !== null && log.user_id !== "system")) {
       historyPageData.usersStatus = "idle";
       return;
     }
@@ -2740,11 +2740,7 @@ function navigateTo(page) {
 
   if (page === "dashboard") {
     loadDashboardData();
-  }
-
-  const accessTable = pageContent.querySelector("[data-access-table]");
-  if (accessTable) {
-    renderAccessRows(accessTable, accessTable.dataset.accessTable);
+    loadDashboardLogs();
   }
 
   if (page === "users") {

@@ -37,7 +37,10 @@
       const message = typeof apiMessage === "string"
         ? `Erro HTTP ${response.status}: ${apiMessage}`
         : `A API Prox-Lox retornou HTTP ${response.status}.`;
-      throw new Error(message);
+      const error = new Error(message);
+      error.status = response.status;
+      error.code = envelope?.error?.code;
+      throw error;
     }
 
     if (envelope === null ||

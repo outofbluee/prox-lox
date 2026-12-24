@@ -81,12 +81,25 @@ externas bloqueadas. O dashboard mostrou o dispositivo online, e a lista e os
 detalhes de usuários exibiram corretamente as credenciais indisponíveis. As
 requisições do painel usaram a origem do ESP32 e a base `/api`.
 
-A regressão dos seis GET da API passou no C3. Usuários e grupos vieram do
+A regressão inicial dos seis GET da API passou no C3. Usuários e grupos vieram do
 Permission Engine e `GET /api/users` retornou `credentials: null`. O teste de
 Chrono-Pies cobriu a lista vazia. A serialização de um Chrono-Pie preenchido
-ainda precisa de teste físico. Preferências e logs continuam mockados. O modelo
-de credenciais, a autenticação RFID e as sessões administrativas estão
-pendentes, conforme o [contrato RFID/API](rfid_api_integration_contract.md).
+ainda precisa de teste físico. Naquele teste, preferências e logs usavam dados
+mockados.
+
+No encerramento da Tarefa 5A, o build, a gravação no ESP32-C3, a resposta JSON
+e a apresentação da leitura reduzida de preferências foram validados. A tela
+mostra as preferências armazenadas de conexão web e modo. O SSID e a presença
+de senha ficam indisponíveis até a leitura autorizada. A configuração de Wi-Fi
+e HTTP no boot continua separada.
+
+O firmware mantém `GET /api/logs` registrado e responde HTTP 503 com
+`LOGS_AUTHENTICATION_UNAVAILABLE`. O usuário confirmou o envelope de erro e a
+mensagem de indisponibilidade no painel. O dashboard usa o resultado da API
+para os registros recentes e não exibe o contador fixo de acessos. Esse
+comportamento do dashboard foi verificado em Node com DOM simulado. O mock
+externo continua disponível. A leitura real permanece pendente, conforme o
+[contrato RFID/API](rfid_api_integration_contract.md).
 
 ### Roteiro para reproduzir a validação
 

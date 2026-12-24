@@ -191,6 +191,16 @@ proxlox_permission_engine_status_t proxlox_permission_engine_snapshot_membership
     char *chrono_pie_id,
     size_t chrono_pie_id_capacity);
 
+/**
+ * Copia apenas a preferência de conexão e o modo armazenado, sob o mutex.
+ * out_current_mode deve comportar a string com NUL. Em caso de falha,
+ * inclusive ERR_BUFFER_TOO_SMALL, as duas saídas ficam intactas.
+ */
+proxlox_permission_engine_status_t proxlox_permission_engine_get_public_preferences(
+    bool *out_web_connection,
+    char *out_current_mode,
+    size_t current_mode_capacity);
+
 /** Leitura autorizada; contexto temporal e ator são encaminhados ao Engine. */
 proxlox_permission_engine_status_t proxlox_permission_engine_get_preferences_authorized(
     const char *actor_uuid,

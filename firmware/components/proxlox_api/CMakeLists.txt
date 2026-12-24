@@ -11,7 +11,6 @@ idf_component_register(
         "src/routes/web_panel_routes.c"
         "src/chrono_pies/chrono_pie_data_provider.c"
         "src/groups/group_data_provider.c"
-        "src/logs/log_data_provider.c"
         "src/preferences/preference_data_provider.c"
         "src/users/user_data_provider.c"
     INCLUDE_DIRS "include"

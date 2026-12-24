@@ -10,10 +10,16 @@ Contexto: firmware ESP-IDF 5.5.2, ESP32 clássico como alvo principal, ESP32-C3 
 
 ## Progresso da integração API
 
-A Tarefa 5 está em andamento. `GET /api/groups`, `GET /api/chrono-pies` e
+A Tarefa 5A está encerrada. As etapas 5B (autenticação e sessões) e 5C
+(leituras autorizadas e credenciais) continuam pendentes. A retomada começa
+pela revisão do modelo de chaves, da persistência e do contrato JSON em
+desenvolvimento pelo outro integrante. Consulte o [plano de trabalho](../README.md#ponto-de-retomada).
+
+`GET /api/groups`, `GET /api/chrono-pies` e
 `GET /api/users` consultam snapshots reais do Permission Engine.
-`GET /api/preferences` e `GET /api/logs` ainda usam providers mock e aguardam
-integração. `GET /api/device/status` expõe `wifiConnected`, `ipAddress`,
+`GET /api/preferences` usa uma leitura pública reduzida. `GET /api/logs`
+está registrado e responde HTTP 503 até a leitura autenticada.
+`GET /api/device/status` expõe `wifiConnected`, `ipAddress`,
 `storageReady` e `httpServerStarted`. `ipAddress` fica vazio quando não há IP
 IPv4 atual. O `status` é `online` somente quando Wi-Fi, IP, storage e servidor
 HTTP estão disponíveis; caso contrário, é `offline`. Os builds oficiais ESP-IDF
@@ -57,12 +63,84 @@ pronto e a lista de usuários estiver vazia.
 | `credentials: [...]` | Lista disponível. O Web Panel segue aceitando o formato de credencial do mock. |
 
 O Web Panel distingue indisponibilidade de ausência confirmada na lista e nos
-detalhes. A busca por identificador usa apenas credenciais disponíveis. A
-regressão dos seis GET passou no C3, e o Chrome confirmou a apresentação de
+detalhes. A busca por identificador usa apenas credenciais disponíveis. Na
+validação inicial da hospedagem, a regressão dos seis GET passou no C3 e o
+Chrome confirmou a apresentação de
 `credentials: null` para o usuário vindo do snapshot. O teste físico de
 Chrono-Pies cobriu a lista vazia. A serialização com dados preenchidos continua
 pendente. Os resultados do painel, incluindo o teste sem requisições externas,
 estão no [guia de hospedagem](web-panel-embedded.md).
+
+### Contrato temporário de `GET /api/preferences`
+
+Enquanto a API aguarda sessões administrativas, o adapter expõe uma leitura
+pública reduzida sob mutex. `s_web_connection` vem de
+`isWebConnectionEnabled()`, e `current_mode` vem de `currentMode()`. A API
+converte `lock mode` em `lock_mode` e `peace mode` em `peace_mode`. Preserva
+`custom`, valores desconhecidos e a string vazia.
+
+`network_ssid` e `network_password_configured` retornam `null` para indicar
+informação indisponível. O painel também aceita o mock completo e distingue
+SSID vazio e senha não configurada dos campos indisponíveis. Os valores reais
+desta tela representam preferências armazenadas no Engine. A configuração
+Wi-Fi usada no boot vem do build, e a aplicação inicia o servidor HTTP após
+o armazenamento estar pronto e a estação obter IP. As preferências armazenadas
+ainda não controlam diretamente esse fluxo.
+
+`proxlox_permission_engine_get_preferences_authorized()` permanece disponível
+para a integração futura com sessão administrativa, ator autenticado e
+contexto temporal. A projeção pública não lê nem expõe a senha. A interface C
+autorizada também exclui a senha bruta de sua saída. Engine ou storage
+indisponível retorna HTTP 503 e falhas internas retornam HTTP 500.
+O build, a gravação, a resposta JSON e a apresentação no Web Panel foram
+validados no ESP32-C3.
+
+### Indisponibilidade e contrato futuro de `GET /api/logs`
+
+O firmware deixou de servir registros fictícios. A rota responde HTTP 503 com
+`success: false`, `data: null` e `error.code: LOGS_AUTHENTICATION_UNAVAILABLE`.
+O histórico e o dashboard mostram que a leitura depende da autenticação
+administrativa. O mock externo continua disponível para desenvolvimento. O
+dashboard usa o resultado do endpoint para os registros recentes. A contagem
+fixa de acessos do dia foi removida.
+O usuário confirmou o envelope de erro e a apresentação da indisponibilidade
+no painel. As verificações do dashboard ocorreram em Node com DOM simulado.
+
+A futura leitura deve usar `proxlox_permission_engine_read_logs_authorized()`
+com identidade autenticada, permissão `logs.view` e contexto temporal
+confiável. O limite inicial aprovado é de até 50 registros por resposta.
+O envelope de sucesso terá `data.logs` e `error: null`. Uma lista vazia
+representa uma consulta concluída sem registros na janela consultada.
+
+| Campo | Formato e origem |
+|---|---|
+| `id` | String ou `null`. O modelo atual não possui identificador persistente do registro. |
+| `timestamp` | String ISO 8601 em UTC ou `null` se o horário estiver indisponível. O painel também aceita os offsets do mock. |
+| `event` | Código real do evento. `AUTH_GRANTED` representa a decisão de autorização. |
+| `user_id` | Identificador real do ator ou `null`. O painel reconhece `system` e mantém o identificador quando não há nome na lista de usuários. |
+| `credential_type` | String ou `null`. O modelo atual não registra esse campo. |
+| `source_ipv4` | IPv4 válido ou `null`. |
+
+O snapshot C e suas funções de consulta e liberação continuam disponíveis.
+`ERR_AUTHORIZATION_OR_READ` agrega recusas e falhas de leitura reportadas
+pelo Engine. A futura rota deve tratar esse retorno sem atribuir um motivo
+específico. O contrato público fica restrito aos campos da tabela.
+
+O StorageManager carrega o arquivo ativo `logs.ndjson`, ignora linhas inválidas,
+acrescenta a fila em RAM e recorta os últimos registros na ordem de inserção.
+A leitura atual ignora `logs.prev.ndjson` após a rotação e pode retornar sucesso
+com a fila em RAM mesmo quando falha a leitura do arquivo ativo. Não há
+deduplicação. Um append parcial seguido de nova tentativa pode repetir
+registros, pois a fila só é limpa após um append bem-sucedido.
+
+O limite de 50 reduz o snapshot e a resposta, mas o arquivo ativo ainda é
+carregado inteiro e interpretado sob o mesmo mutex da manutenção do storage.
+Também há consumo de RAM no vetor, no snapshot, nos buffers de consulta e no
+JSON. A consulta autorizada registra `LOGS_ACCESSED` após coletar a janela.
+Uma recusa registra `AUTH_DENIED`. Esses eventos podem alimentar a fila e
+contribuir para novos flushes. Na integração, medir heap livre mínimo,
+latência da resposta e tempo de retenção do mutex em placa, inclusive sob
+rotação e com a fila de RAM cheia.
 
 ## Decisões aprovadas
 
